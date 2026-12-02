@@ -1,0 +1,24 @@
+name: Attach verified Compass 0.1.20 package
+on:
+  push:
+    branches: [codex/attach-compass-0-1-20]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Attach the package from successful Windows CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(gh run view 46890591188 --json conclusion --jq .conclusion)" = success
+          gh run download 46890591188 --name compass-npm-package --dir "$RUNNER_TEMP/package"
+          file="$RUNNER_TEMP/package/cortico-world-compass-0.1.20.tgz"
+          tar -xOzf "$file" package/package.json | jq -e '.name == "cortico-world-compass" and .version == "0.1.20" and .cortico.tags == ["experimental"]'
+          if ! gh release view v0.1.20 --json assets --jq '[.assets[].name] | index("cortico-world-compass-0.1.20.tgz") != null' | grep -qx true; then
+            gh release upload v0.1.20 "$file"
+          fi
