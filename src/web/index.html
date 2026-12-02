@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f6f0">
+  <title>扩展指南针 · Cortico</title>
+  <link rel="stylesheet" href="./style.css"><script type="module" src="./client.js"></script>
+</head>
+<body>
+  <header class="top"><div class="wrap bar">
+    <a class="brand" href="./"><span aria-hidden="true">✦</span> 扩展指南针</a>
+    <div class="controls">
+      <label>主题 <select id="theme" aria-label="界面主题"></select></label>
+      <label class="platform">当前系统 <select id="platform" aria-label="当前系统"></select></label>
+      <label class="toggle"><input id="compatible" type="checkbox" checked> 仅看兼容扩展</label>
+    </div>
+  </div><nav class="wrap" id="nav" aria-label="场景分区"></nav></header>
+  <main class="wrap">
+    <section class="hero">
+      <div class="hero-copy"><p class="eyebrow">CORTICO / 扩展市场</p><h1>找到趁手的扩展</h1><p>按你想做的事探索市场，看看同类扩展各擅长什么。</p></div>
+      <div class="dial" aria-hidden="true"><i></i><span>✦</span></div>
+    </section>
+    <div class="translation-controls">
+      <button type="button" id="translate" hidden>启用浏览器自动翻译</button>
+      <span id="translate-status" role="status"></span>
+    </div>
+    <section class="search-panel" aria-label="需求匹配与开发者查重">
+      <div class="modes" aria-label="搜索模式">
+        <button type="button" id="guided" aria-pressed="true">按用途找</button>
+        <button type="button" id="name-search" aria-pressed="false">按名称搜</button>
+        <button type="button" id="recommend" aria-pressed="false">一句话推荐</button>
+        <button type="button" id="idea" aria-pressed="false">开发者查重</button>
+      </div>
+      <div id="guide-picker" class="guide-picker"></div>
+      <form id="query-form" hidden><label class="sr" for="query">搜索内容</label>
+        <input id="query" maxlength="1000" required>
+        <button class="submit" id="submit">搜索</button>
+      </form>
+      <div id="results" aria-live="polite"></div>
+    </section>
+    <div class="shelf-controls">
+      <label>常规货架排序 <select id="order"><option value="daily">每日轮换</option><option value="score">按市场分</option><option value="name">按包名</option></select></label>
+      <span id="order-note"></span>
+    </div>
+    <p id="status" role="status">正在读取市场快照…</p>
+    <div id="shelves"></div>
+  </main>
+  <footer class="wrap"><a href="https://github.com/Pal-AI-Lab/cortico-extensions">Cortico 官方市场索引</a><span>下载统计来自 npm</span></footer>
+  <dialog id="extension-detail" aria-labelledby="extension-title">
+    <div class="detail-shell">
+      <header class="detail-header"><h2 id="extension-title"></h2><button type="button" id="extension-close" autofocus>关闭 · Esc</button></header>
+      <div id="extension-body" class="detail-layout"></div>
+    </div>
+  </dialog>
+</body>
+</html>

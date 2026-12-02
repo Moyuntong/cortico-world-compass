@@ -1,0 +1,57 @@
+name: Build Windows Compass overlay
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Build Windows x64 helper
+        shell: pwsh
+        run: |
+          dotnet publish overlay/win32/CompassOverlay.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item publish/compass-overlay-win32.exe overlay/
+          if (Test-Path publish/WebView2Loader.dll) {
+            Copy-Item publish/WebView2Loader.dll overlay/
+          }
+      - name: Build and verify npm installation package
+        shell: pwsh
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run typecheck
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node overlay/win32/smoke.mjs overlay/compass-overlay-win32.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --input-type=module -e "import { execFileSync } from 'node:child_process'; import assert from 'node:assert/strict'; const [pkg] = JSON.parse(execFileSync('npm.cmd', ['pack', '--ignore-scripts', '--json', '--pack-destination', process.env.RUNNER_TEMP], { shell: true })); const paths = pkg.files.map(file => file.path); for (const path of ['overlay/compass-overlay-win32.exe','dist/client.js','dist/index.html','data/enhanced-catalog.json']) assert.ok(paths.includes(path), path);"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compass-overlay-win32
+          path: |
+            overlay/compass-overlay-win32.exe
+            overlay/WebView2Loader.dll
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compass-npm-package
+          path: ${{ runner.temp }}/cortico-world-compass-*.tgz
+          if-no-files-found: error

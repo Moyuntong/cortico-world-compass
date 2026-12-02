@@ -1,0 +1,80 @@
+{
+  "name": "cortico-world-compass",
+  "version": "0.1.18",
+  "description": "按场景浏览、推荐、对比及查重 Cortico 市场扩展",
+  "type": "module",
+  "main": "./src/world/index.ts",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "keywords": [
+    "cortico-world",
+    "cortico",
+    "extension-market"
+  ],
+  "files": [
+    "src/compass",
+    "src/world",
+    "data/enhanced-catalog.json",
+    "describe.json",
+    "CHANGELOG.md",
+    "README.md",
+    "docs",
+    "data/release-history.json",
+    "data/discussions.json",
+    "dist/compass-panel.js",
+    "dist/index.html",
+    "dist/client.js",
+    "dist/style.css",
+    "overlay/main.swift",
+    "overlay/compass-overlay-macos",
+    "overlay/compass-overlay-win32.exe",
+    "overlay/WebView2Loader.dll"
+  ],
+  "cortico": {
+    "kind": "world",
+    "api": 6,
+    "displayName": "扩展指南针",
+    "describe": "describe.json",
+    "tags": [
+      "experimental",
+      "injection-risk"
+    ],
+    "locales": {
+      "zh": {
+        "displayName": "扩展指南针",
+        "description": "按场景浏览、推荐、对比及查重 Cortico 市场扩展"
+      },
+      "en": {
+        "displayName": "Extension Compass",
+        "description": "Browse, recommend and compare Cortico marketplace extensions."
+      }
+    },
+    "webUiClient": "dist/compass-panel.js"
+  },
+  "scripts": {
+    "index": "node src/indexer/build.ts",
+    "build": "node src/web/build.ts",
+    "preview": "node src/web/serve.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts",
+    "prepack": "npm run typecheck && npm test && npm run build",
+    "build:native": "swiftc -O -target arm64-apple-macosx12.0 overlay/main.swift -o overlay/compass-overlay-macos"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/semver": "^7.7.0",
+    "cortico": "0.2.19",
+    "esbuild": "^0.28.0",
+    "semver": "^7.7.0",
+    "typescript": "^5.9.0"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Moyuntong/cortico-world-compass.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Moyuntong/cortico-world-compass/issues"
+  }
+}

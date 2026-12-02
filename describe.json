@@ -1,0 +1,110 @@
+{
+  "tools": [
+    {
+      "name": "compass_recommend",
+      "description": "按需求检索 Cortico 市场索引，按用途并列返回候选、公开能力线索与系统声明。",
+      "summary": {
+        "zh": "按自然语言需求并列比较候选。",
+        "en": "Find extensions for a list of needs."
+      },
+      "tags": [
+        "read"
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "需求、包名、同类名称或开发构想"
+          },
+          "compatibleOnly": {
+            "type": "boolean",
+            "description": "推荐和对比时仅展示宿主系统兼容项，默认开启"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "compass_compare",
+      "description": "按包名、扩展名或同类名称列出扩展的公开差异。",
+      "summary": {
+        "zh": "比较同类扩展。",
+        "en": "Compare extensions in the same group."
+      },
+      "tags": [
+        "read"
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "需求、包名、同类名称或开发构想"
+          },
+          "compatibleOnly": {
+            "type": "boolean",
+            "description": "推荐和对比时仅展示宿主系统兼容项，默认开启"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "compass_check_idea",
+      "description": "查找与开发想法相似的市场条目和已公开的工具声明。",
+      "summary": {
+        "zh": "检索扩展创意的现有方案。",
+        "en": "Find existing extensions and their declared tools."
+      },
+      "tags": [
+        "read"
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "需求、包名、同类名称或开发构想"
+          },
+          "compatibleOnly": {
+            "type": "boolean",
+            "description": "推荐和对比时仅展示宿主系统兼容项，默认开启"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "compass_open_overlay",
+      "description": "「打开扩展指南针」「打开推荐扩展」「打开扩展指南针桌面箱庭」均指打开桌面箱庭。应操作者的请求，在运行 Cortico 的电脑打开扩展指南针桌面箱庭。macOS 和支持 WebView2 的 Windows 优先打开透明置顶窗口，必要时打开浏览器。",
+      "summary": {
+        "zh": "打开扩展指南针桌面箱庭。",
+        "en": "Open the Extension Compass desktop overlay."
+      },
+      "tags": [
+        "act"
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  ],
+  "events": [
+    {
+      "type": "compass.overlay_opened",
+      "trigger": "preempt",
+      "description": {
+        "zh": "本机操作者打开指南针箱庭的实际结果。",
+        "en": "Result of a local command to open the Compass overlay."
+      }
+    }
+  ]
+}
