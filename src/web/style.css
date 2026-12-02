@@ -183,8 +183,6 @@ h1, h2, h3, h4 { font-family: var(--title-font); letter-spacing: -0.01em }
 .detail-action, #extension-close { font: inherit; color: var(--muted); cursor: pointer; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); padding: 6px 11px; font-size: 12.5px }
 .detail-action:hover, #extension-close:hover { color: var(--accent); border-color: var(--accent) }
 
-.translation-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 16px; font-size: 12.5px; color: var(--muted) }
-.translation-controls button, .translation-controls select { background: var(--paper); color: var(--accent); border: 1px solid var(--line); border-radius: 7px; padding: 5px 9px; font-size: 12.5px }
 .sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 
 footer { border-top: 1px solid var(--line); padding: 18px 0 40px; display: flex; flex-wrap: wrap; gap: 18px; font-size: 12.5px; color: var(--muted); margin-top: 20px }

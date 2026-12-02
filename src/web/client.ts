@@ -1,6 +1,6 @@
 import { isTheme, themes, type Theme } from '../compass/themes.ts';
 import { findByName, findByPurpose, guide } from '../compass/guide.ts';
-import { canEnableTranslation, enableTranslation, onLanguagesChange, pendingLanguages, translateToChinese } from './translate.ts';
+import { translateToChinese } from './translate.ts';
 import { checkIdea, compareCandidates, compatibility, detectPlatform, isFresh, receipt, recommend } from '../compass/search.ts';
 import { sections, type Section } from '../compass/topics.ts';
 import { platforms, type Catalog, type Package, type Platform, type Release, type ReleaseCatalog, type DiscussionCatalog, type DiscussionComment } from '../compass/types.ts';
@@ -929,38 +929,6 @@ export function mountCompass(
     renderQuery();
   });
 
-  const translate = get<HTMLButtonElement>('translate');
-  const translationStatus = get('translate-status');
-  const translationOptions = element('select');
-  translationOptions.setAttribute('aria-label', '待下载的翻译语言包');
-  translate.before(translationOptions);
-  const languageNames = new Intl.DisplayNames(['zh-CN'], { type: 'language', fallback: 'code' });
-  let enabled = false;
-  function refreshLanguageOptions() {
-    const selected = translationOptions.value;
-    const languages = [...pendingLanguages];
-    if (!enabled && !languages.includes('en')) languages.unshift('en');
-    translationOptions.replaceChildren(...languages.map(language => new Option(languageNames.of(language) ?? language, language)));
-    if (languages.includes(selected)) translationOptions.value = selected;
-    translationOptions.hidden = !canEnableTranslation || !languages.length;
-    translate.hidden = translationOptions.hidden;
-  }
-  refreshLanguageOptions();
-  const unsubscribe = onLanguagesChange(refreshLanguageOptions);
-  if (!canEnableTranslation) translationStatus.textContent = '已收录的中文译文自动显示。完整自动翻译使用支持内置翻译的桌面浏览器。';
-  translate.addEventListener('click', async () => {
-    translate.disabled = true;
-    translationStatus.textContent = '正在准备本地翻译语言包…';
-    const ready = await enableTranslation(translationOptions.value || 'en');
-    enabled ||= ready;
-    translationStatus.textContent = ready ? '支持的语种自动译为中文。其他语种首次使用可下载安装语言包。' : '语言包暂不可用，当前显示原文和已收录译文。';
-    translate.disabled = false;
-    refreshLanguageOptions();
-    if (ready && catalog) {
-      renderShelves();
-      renderQuery();
-    }
-  });
   const top = root.querySelector('.top')!;
   const resize = new ResizeObserver(() => root.style.setProperty('--sticky-height', top.getBoundingClientRect().height + 'px'));
   resize.observe(top);
@@ -975,7 +943,6 @@ export function mountCompass(
   });
   return () => {
     resize.disconnect();
-    unsubscribe();
     if (modal.open) modal.close();
   };
 }
