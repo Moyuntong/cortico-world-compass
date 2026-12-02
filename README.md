@@ -50,7 +50,13 @@ npm test
 - [扩展作者发布指南](docs/extension-author-guide.md)
 - [市场评分复核](docs/market-score-review.md)
 
+## 在 Coo 中安装扩展
+
+在 Coo 设置里打开扩展指南针，选中 World 或模型供应商扩展后点击「安装到 Coo」。确认包名和版本后，Coo 会安装所选版本。安装完成后重启 Coo 进程。
+
 ## 发布独立网页
+
+[打开扩展指南针网页版](https://moyuntong.github.io/cortico-world-compass/)
 
 运行 `npm ci` 和 `npm run build`，把 `dist/` 上传到可公开访问的静态 HTTPS 托管。搜索和对比在浏览器执行，共享同一份快照。定期运行 `npm run index -- --refresh`，重新构建并发布以更新市场数据。
 

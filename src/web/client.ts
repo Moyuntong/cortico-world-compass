@@ -13,12 +13,16 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, c
 }
 export type CompassDataFile = 'enhanced-catalog.json' | 'release-history.json' | 'discussions.json';
 
+export type CompassInstallTarget = { name: string; version: string; kind: 'world' | 'provider' };
+type InstallInCoo = (target: CompassInstallTarget) => Promise<boolean>;
+
 export function mountCompass(
   root: HTMLElement,
   readData: <T>(file: CompassDataFile) => Promise<T>,
   signal?: AbortSignal,
   hostPlatform?: Platform,
   themePreference?: { read(): Promise<unknown>; write(theme: Theme): Promise<void> },
+  installInCoo?: InstallInCoo,
 ): () => void {
   const get = <T extends HTMLElement>(id: string) => root.querySelector<T>('#' + id)!;
   const platform = get<HTMLSelectElement>('platform');
@@ -158,10 +162,10 @@ export function mountCompass(
       const actions = element('div', undefined, 'links');
       root.append(summary);
 
-      if (item.sources.archive) {
-        actions.append(downloadButton(item.sources.archive, item.guideMatch ? '下载安装包' : '下载扩展 .tgz'));
-        root.append(actions);
-      }
+      const install = installButton(item, item.version);
+      if (install) actions.append(install);
+      if (item.sources.archive) actions.append(downloadButton(item.sources.archive, item.guideMatch ? '下载安装包' : '下载扩展 .tgz'));
+      if (actions.childElementCount) root.append(actions);
       return root;
     }
     if (item.guideMatch) {
@@ -249,6 +253,8 @@ export function mountCompass(
       (score.total === null ? '市场分待观测' : '市场分 ' + score.total + '/100')), breakdown);
     root.append(details);
     const links = element('div', undefined, 'links');
+    const install = installButton(item, item.version);
+    if (install) links.append(install);
     if (item.sources.archive) links.append(downloadButton(item.sources.archive));
     else links.append(element('span', '此版本下载地址待核实', 'muted'));
     links.append(link('npm', item.sources.npm, true), link('官方自描述', item.sources.market, true));
@@ -392,6 +398,34 @@ export function mountCompass(
     return root;
   }
 
+  function installButton(item: Entry, version: string) {
+    if (!installInCoo || !version) return;
+    const kind = catalog.packages.find(pkg => pkg.id === item.id)?.kind;
+    if (kind !== 'world' && kind !== 'provider') return;
+    const target: CompassInstallTarget = { name: item.id, version, kind };
+    const group = element('span');
+    const button = element('button', '安装到 Coo', 'download');
+    button.type = 'button';
+    const feedback = element('small', undefined, 'download-status');
+    feedback.setAttribute('role', 'status');
+    button.addEventListener('click', async event => {
+      event.stopPropagation();
+      button.disabled = true;
+      feedback.textContent = '正在处理安装请求…';
+      try {
+        const installed = await installInCoo(target);
+        feedback.textContent = installed ? '已安装，重启 Coo 进程后生效。' : '';
+        if (installed) button.textContent = '已安装';
+      } catch (error) {
+        if (!signal?.aborted) feedback.textContent = '安装失败：' + (error instanceof Error ? error.message : String(error));
+      } finally {
+        button.disabled = button.textContent === '已安装';
+      }
+    }, { signal });
+    group.append(button, feedback);
+    return group;
+  }
+
   function downloadButton(archive: string, label = '下载扩展 .tgz') {
     const root = element('span');
     const action = link(label, archive, true);
@@ -459,7 +493,16 @@ export function mountCompass(
         : release.contract === 'mismatch' ? '与参考 Cortico 0.2.19 的契约或版本要求不匹配' : 'Cortico 契约待核实';
       info.append(element('p', system.note + ' · ' + contract, 'muted'));
       if (release.deprecated) info.append(element('p', 'npm 已弃用 · ' + release.deprecated, 'pill warning'));
-      row.append(info, release.archive ? downloadButton(release.archive, '下载此版本') : element('small', '安装包地址待核实', 'muted'));
+      const download = release.archive ? downloadButton(release.archive, '下载此版本') : element('small', '安装包地址待核实', 'muted');
+      const install = installButton(item, release.version);
+      row.append(info);
+      if (install) {
+        const actions = element('div', undefined, 'links');
+        actions.append(install, download);
+        row.append(actions);
+      } else {
+        row.append(download);
+      }
       return row;
     };
     details.addEventListener('toggle', async () => {

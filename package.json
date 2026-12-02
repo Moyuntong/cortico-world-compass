@@ -1,6 +1,6 @@
 {
   "name": "cortico-world-compass",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "description": "按场景浏览、推荐、对比及查重 Cortico 市场扩展",
   "type": "module",
   "main": "./src/world/index.ts",
