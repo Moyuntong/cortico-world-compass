@@ -60,11 +60,11 @@ npm test
 
 运行 `npm ci` 和 `npm run build`，把 `dist/` 上传到可公开访问的静态 HTTPS 托管。搜索和对比在浏览器执行，共享同一份快照。定期运行 `npm run index -- --refresh`，重新构建并发布以更新市场数据。
 
-扩展卡片的「下载扩展 .tgz」使用 npm registry 提供的当前索引版本地址。此按钮保存安装包。安装可在 Cortico 的扩展市场按包名和版本操作。若静态托管配置 CSP，`connect-src` 需包含 `https://registry.npmjs.org`。
+列表行的「下载扩展」使用 npm registry 提供的当前索引版本地址。此按钮保存安装包。安装可在 Cortico 的扩展市场按包名和版本操作。若静态托管配置 CSP，`connect-src` 需包含 `https://registry.npmjs.org`。
 
 需求结果和同类聚合都可勾选能力条件，显示证据表。缺少公开线索的单元格标为「待核实」。市场分需要完整下载窗口和社区投票，认证独立标示，资料分始终可看。
 
-卡片的「历史版本」按 npm 发布时间列出可用版本，逐版显示 npm 弃用、系统声明及与 Cortico 0.2.19 的契约匹配情况。下载使用该版本独立的 npm 安装包地址。历史数据单独按需读取，静态发布时需保留 `dist/release-history.json`。
+详情里的「历史版本」按 npm 发布时间列出可用版本，逐版显示 npm 弃用、系统声明及与 Cortico 0.2.19 的契约匹配情况。下载使用该版本独立的 npm 安装包地址。历史数据单独按需读取，静态发布时需保留 `dist/release-history.json`。
 
 详情中的 GitHub 市场讨论来自 Cortico 官方的公开评论快照。静态发布需保留 `dist/discussions.json`。参与讨论或查看较新内容可打开 GitHub 原帖。
 

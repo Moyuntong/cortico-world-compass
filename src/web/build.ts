@@ -11,7 +11,7 @@ if (!markup) throw new Error('找不到指南针网页内容');
 const panelStyle = css.replace(':root {', ':host {') + `
   :host { display:block; }
   .compass-surface { overflow:auto; height:clamp(380px, 78vh, 1100px); border-radius:14px; }
-  .hero { margin-top:16px; padding-block:20px; }
+  .task { padding-top:18px; }
   .bar { min-height:56px; }
 `;
 await Promise.all([
