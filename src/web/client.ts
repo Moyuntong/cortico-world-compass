@@ -1,6 +1,6 @@
 import { isTheme, themes, type Theme } from '../compass/themes.ts';
 import { findByName, findByPurpose, guide } from '../compass/guide.ts';
-import { canEnableTranslation, enableTranslation, onLanguagesChange, pendingLanguages, translateToChinese } from './translate.ts';
+import { translateToChinese } from './translate.ts';
 import { checkIdea, compareCandidates, compatibility, detectPlatform, isFresh, receipt, recommend } from '../compass/search.ts';
 import { sections, type Section } from '../compass/topics.ts';
 import { platforms, type Catalog, type Package, type Platform, type Release, type ReleaseCatalog, type DiscussionCatalog, type DiscussionComment } from '../compass/types.ts';
@@ -56,11 +56,13 @@ export function mountCompass(
     try { localStorage.setItem('extension-compass-theme', theme); } catch { /* storage disabled */ }
   }, { signal });
   let catalog: Catalog;
-  let mode: 'guided' | 'name-search' | 'recommend' | 'idea' = 'guided';
+  let view: 'guided' | 'name-search' | 'idea' = 'guided';
   let guideCategory = '';
   let guidePurpose = '';
   let submitted = '';
+  let guidedQuery = '';
   let sortMatchesByScore = false;
+  const plain = (label: string) => label.replace(/[\p{Extended_Pictographic}\uFE0F]\s?/gu, '').trim();
   const uaData = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData;
   for (const [value, label] of Object.entries(platforms)) platform.add(new Option(label, value));
   const detected = detectPlatform(uaData?.platform ?? '');
@@ -99,19 +101,19 @@ export function mountCompass(
   }
 
   type Entry = ReturnType<typeof receipt> & Partial<Pick<ReturnType<typeof compareCandidates>[number], 'relative'>> & { guideMatch?: string };
-  function card(item: Entry, shelfCard = false, expanded = false) {
+  function card(item: Entry, shelfCard = false, expanded = false, note?: string) {
     const root = element('article', undefined, 'card');
     root.dataset.section = Object.keys(sections).find(key => sections[key as Section] === item.section) ?? 'infra';
     if (shelfCard) root.id = idFor(item.id);
-    const head = element('div', undefined, 'head');
+    const tile = element('div', undefined, 'row-icon');
     if (item.sources.icon) {
       const icon = element('img', undefined, 'extension-icon');
       icon.src = item.sources.icon;
       icon.alt = '';
       icon.loading = 'lazy';
-      icon.addEventListener('error', () => icon.remove());
-      head.append(icon);
-    }
+      icon.addEventListener('error', () => { icon.remove(); tile.append(element('span', [...item.name.trim()][0] ?? '?', 'row-letter')); });
+      tile.append(icon);
+    } else tile.append(element('span', [...item.name.trim()][0] ?? '?', 'row-letter'));
     const title = element('h3', item.name);
     if (!expanded) {
       const action = element('button', item.name, 'title-button');
@@ -128,8 +130,8 @@ export function mountCompass(
         openExtension(item);
       });
     }
-    head.append(title);
-    root.append(head, element('small', item.guideMatch && !expanded ? '版本 ' + item.version : item.id + ' · ' + item.version, 'muted'));
+    const main = element('div', undefined, 'row-main');
+    main.append(title, element('small', item.guideMatch && !expanded ? '版本 ' + item.version : item.id + ' · ' + item.version, 'row-id'));
     if (item.description && (!item.guideMatch || expanded)) {
       const copy = element('div', undefined, 'card-copy');
       showDescription(copy, item.description, expanded);
@@ -143,7 +145,7 @@ export function mountCompass(
           if (expanded) copy.append(original);
         });
       }
-      root.append(copy);
+      main.append(copy);
     }
     if (!expanded) {
       const summary = element('div', undefined, 'compact-meta');
@@ -159,15 +161,22 @@ export function mountCompass(
       if (item.score.up + item.score.down || item.metadata?.comments) {
         summary.append(element('span', '赞 ' + item.score.up + ' · 踩 ' + item.score.down + ' · 评论 ' + (item.metadata?.comments ?? '—')));
       }
-      const actions = element('div', undefined, 'links');
-      root.append(summary);
-
+      main.append(summary);
+      if (item.guideMatch && item.guideMatch.length >= 5) {
+        const snippet = item.guideMatch.length > 64 ? item.guideMatch.slice(0, 64) + '…' : item.guideMatch;
+        main.append(element('p', '匹配依据 · 「' + snippet + '」', 'row-reason'));
+      }
+      const actions = element('div', undefined, 'row-actions');
       const install = installButton(item, item.version);
       if (install) actions.append(install);
-      if (item.sources.archive) actions.append(downloadButton(item.sources.archive, item.guideMatch ? '下载安装包' : '下载扩展 .tgz'));
-      if (actions.childElementCount) root.append(actions);
+      if (item.sources.archive) actions.append(downloadButton(item.sources.archive, '下载扩展'));
+      if (note) actions.append(element('small', note, 'row-id'));
+      root.append(tile, main, actions);
       return root;
     }
+    const head = element('div', undefined, 'head');
+    head.append(tile, main);
+    root.append(head);
     if (item.guideMatch) {
       const reason = element('details', undefined, 'tools-evidence');
       reason.append(element('summary', '为什么出现在这里'), evidenceExcerpt(item.guideMatch));
@@ -253,10 +262,6 @@ export function mountCompass(
       (score.total === null ? '市场分待观测' : '市场分 ' + score.total + '/100')), breakdown);
     root.append(details);
     const links = element('div', undefined, 'links');
-    const install = installButton(item, item.version);
-    if (install) links.append(install);
-    if (item.sources.archive) links.append(downloadButton(item.sources.archive));
-    else links.append(element('span', '此版本下载地址待核实', 'muted'));
     links.append(link('npm', item.sources.npm, true), link('官方自描述', item.sources.market, true));
     if (item.sources.changelog) links.append(link('更新日志', item.sources.changelog, true));
     if (item.sources.discussion) links.append(link('市场讨论', item.sources.discussion, true));
@@ -267,6 +272,11 @@ export function mountCompass(
   const modal = get<HTMLDialogElement>('extension-detail');
   function openExtension(item: Entry) {
     get('extension-title').textContent = item.name;
+    const headerActions = get('extension-actions');
+    headerActions.replaceChildren();
+    const headerInstall = installButton(item, item.version);
+    if (headerInstall) headerActions.append(headerInstall);
+    if (item.sources.archive) headerActions.append(downloadButton(item.sources.archive, '下载扩展'));
     const body = get('extension-body');
     const overview = card(item, false, true);
     const sidebar = element('aside', undefined, 'detail-sidebar');
@@ -312,7 +322,7 @@ export function mountCompass(
   modal.addEventListener('click', event => {
     if (event.target === modal) modal.close();
   });
-  modal.addEventListener('close', () => get('extension-body').replaceChildren());
+  modal.addEventListener('close', () => { get('extension-body').replaceChildren(); get('extension-actions').replaceChildren(); });
 
   let discussionRequest: Promise<DiscussionCatalog> | undefined;
   function discussionPanel(item: Entry) {
@@ -382,7 +392,7 @@ export function mountCompass(
           body.append(...snapshot.comments.slice(offset, offset + 5).map(comment => renderComment(comment)));
           offset += 5;
           if (offset < snapshot.comments.length) {
-            more.textContent = '显示更多评论 · 余 ' + (snapshot.comments.length - offset);
+            more.textContent = '显示更多评论 · 还有 ' + (snapshot.comments.length - offset) + ' 条';
             body.append(more);
           }
         };
@@ -403,10 +413,10 @@ export function mountCompass(
     const kind = catalog.packages.find(pkg => pkg.id === item.id)?.kind;
     if (kind !== 'world' && kind !== 'provider') return;
     const target: CompassInstallTarget = { name: item.id, version, kind };
-    const group = element('span');
-    const button = element('button', '安装到 Coo', 'download');
+    const group = element('span', undefined, 'dl-wrap');
+    const button = element('button', '安装到 Coo', 'download install');
     button.type = 'button';
-    const feedback = element('small', undefined, 'download-status');
+    const feedback = element('small', '由 Coo 安装，重启后生效', 'download-status');
     feedback.setAttribute('role', 'status');
     button.addEventListener('click', async event => {
       event.stopPropagation();
@@ -426,11 +436,11 @@ export function mountCompass(
     return group;
   }
 
-  function downloadButton(archive: string, label = '下载扩展 .tgz') {
-    const root = element('span');
+  function downloadButton(archive: string, label = '下载扩展') {
+    const root = element('span', undefined, 'dl-wrap');
     const action = link(label, archive, true);
     action.className = 'download';
-    const feedback = element('small', undefined, 'download-status');
+    const feedback = element('small', '安装包 .tgz', 'download-status');
     feedback.setAttribute('role', 'status');
     let url: URL;
     try {
@@ -523,7 +533,7 @@ export function mountCompass(
           body.append(...releases.slice(offset, offset + 12).map(renderRelease));
           offset += 12;
           if (offset < releases.length) {
-            more.textContent = '显示更多版本 · 余 ' + (releases.length - offset);
+            more.textContent = '显示更多版本 · 还有 ' + (releases.length - offset) + ' 个';
             body.append(more);
           }
         };
@@ -603,30 +613,31 @@ export function mountCompass(
   }
 
   const shortNav: Record<string, string> = {
-    fresh: '✨ 新品', chat: '💬 聊天', media: '🎵 视听', daily: '🌿 陪伴',
-    game: '🎮 游戏', web_work: '🛠️ 效率', infra: '⚙️ 系统',
+    fresh: '最新上架', chat: '聊天', media: '视听', daily: '陪伴',
+    game: '游戏', web_work: '效率', infra: '系统',
   };
   const pageSize = 8;
 
   function shelf(key: string, label: string, items: Package[], cluster: boolean) {
     const section = element('section', undefined, 'shelf');
     section.id = key;
-    const heading = element('h2', label);
+    section.dataset.section = key;
+    const heading = element('h2', plain(label));
     const count = element('small');
     heading.append(count);
     section.append(heading);
     if (!cluster) section.append(element('p', '按入窗日期由近及远排列，包含首次发布和首个正式版。', 'muted'));
     const jump = link('', '#' + key);
     jump.title = label;
-    jump.setAttribute('aria-label', label);
-    jump.append(element('span', label, 'nav-full'), element('span', shortNav[key] ?? label, 'nav-short'));
+    jump.setAttribute('aria-label', plain(label));
+    jump.textContent = shortNav[key] ?? plain(label);
     nav.append(jump);
     if (!items.length) {
       count.textContent = '0 个扩展';
       section.append(element('p', '当前筛选下暂无扩展。', 'muted'));
       return section;
     }
-    const grid = element('div', undefined, 'grid shelf-grid');
+    const grid = element('div', undefined, 'grid');
     section.append(grid);
     const buckets = new Map<string, Package[]>();
     for (const item of items) {
@@ -642,7 +653,9 @@ export function mountCompass(
     function append() {
       for (const entries of groups.slice(shown, shown + pageSize)) {
         if (entries.length === 1) {
-          grid.append(card(receipt(entries[0], options().platform), true));
+          const first = entries[0];
+          grid.append(card(receipt(first, options().platform), true, false,
+            first.fresh.length ? '上架 ' + first.fresh.map(reason => reason.date.slice(0, 10)).join(' / ') : undefined));
         } else {
           const cluster = element('details', undefined, 'group-card');
           cluster.dataset.section = entries[0].section;
@@ -663,14 +676,11 @@ export function mountCompass(
           });
           grid.append(cluster);
         }
-        if (!cluster) {
-          grid.lastElementChild?.append(element('small', entries[0].fresh.map(reason => reason.reason + ' · ' + reason.date.slice(0, 10)).join(' / '), 'muted'));
-        }
       }
       shown = Math.min(shown + pageSize, groups.length);
       const shownPackages = groups.slice(0, shown).reduce((sum, entries) => sum + entries.length, 0);
       count.textContent = '已列出 ' + shownPackages + ' / ' + items.length + ' 个扩展';
-      more.textContent = '显示更多 · 余 ' + (groups.length - shown) + ' 张卡片 ↓';
+      more.textContent = '显示更多 · 还有 ' + (groups.length - shown) + ' 项 ↓';
       footer.hidden = shown === groups.length;
     }
     more.addEventListener('click', append);
@@ -696,10 +706,10 @@ export function mountCompass(
       if (order.value === 'name') return a.id.localeCompare(b.id);
       return rotation(a.group ?? a.id) - rotation(b.group ?? b.id) || a.id.localeCompare(b.id);
     });
-    get('order-note').textContent = order.value === 'daily' ? '每天轮换展示位置，同类内按包名排列。' : '';
-    status.textContent = '市场快照 ' + new Date(catalog.generatedAt).toLocaleString('zh-CN') + ' · 显示 ' + eligible.length +
-      ' / ' + catalog.packages.length + ' 个扩展 · 隐藏 ' + (catalog.packages.length - eligible.length) + ' 个系统不兼容项';
-    shelves.replaceChildren(shelf('fresh', '✨ 新鲜出炉', fresh, false),
+    get('order-note').textContent = order.value === 'daily' ? '展示位置每天轮换一次，同类排在一起。' : '';
+    status.textContent = '市场快照 ' + new Date(catalog.generatedAt).toLocaleString('zh-CN') + ' · 共 ' + catalog.packages.length + ' 个扩展 · 正在显示 ' + eligible.length +
+      ((catalog.packages.length - eligible.length) ? ' · 隐藏 ' + (catalog.packages.length - eligible.length) + ' 个在这台电脑上跑不起来的' : '');
+    shelves.replaceChildren(shelf('fresh', '最新上架', fresh, false),
       ...Object.entries(sections).map(([key, label]) => shelf(key, label, regular.filter(item => item.section === key), true)));
   }
 
@@ -723,6 +733,7 @@ export function mountCompass(
       button.setAttribute('aria-pressed', String(selected));
       button.addEventListener('click', () => {
         choose();
+        guidedQuery = '';
         renderGuide();
         picker.querySelector<HTMLButtonElement>('[data-choice="' + id + '"]')?.focus();
         if (catalog) renderQuery();
@@ -730,17 +741,17 @@ export function mountCompass(
       return button;
     };
     for (const category of guide) {
-      groups.append(groupButton(category.id, category.title, guideCategory === category.id, () => {
+      groups.append(groupButton(category.id, plain(category.title), guideCategory === category.id, () => {
         if (guideCategory === category.id) return;
         guideCategory = category.id;
         guidePurpose = '';
       }));
     }
-    const newest = link('✨ 新品', '#fresh');
+    const newest = link('最新上架', '#fresh');
     newest.className = 'guide-option';
     groups.prepend(newest);
-    picker.append(element('h2', '你想让coopanion与你一起做什么？'));
-    if (!guideCategory) picker.append(element('p', '选一个熟悉的场景，先看看能做哪些事。', 'muted'));
+    picker.append(element('h2', '或者直接点一个场景：'));
+    if (!guideCategory) picker.append(element('p', '点一个熟悉的场景，候选会按相关度列在下方，每行可点开看详情。', 'muted'));
     picker.append(groups);
     const category = guide.find(entry => entry.id === guideCategory);
     if (!category) return;
@@ -755,14 +766,14 @@ export function mountCompass(
   }
 
   function resultCards(entries: Entry[], parent: HTMLElement) {
-    const grid = element('div', undefined, 'grid shelf-grid');
+    const grid = element('div', undefined, 'grid');
     const more = element('button', undefined, 'more');
     let offset = 0;
     const append = () => {
       grid.append(...entries.slice(offset, offset + pageSize).map(entry => card(entry)));
       offset += pageSize;
       more.hidden = offset >= entries.length;
-      more.textContent = '显示更多 · 余 ' + (entries.length - offset);
+      more.textContent = '显示更多 · 还有 ' + (entries.length - offset) + ' 个';
     };
     more.type = 'button';
     more.addEventListener('click', append);
@@ -772,19 +783,19 @@ export function mountCompass(
 
   function renderQuery() {
     panel.replaceChildren();
-    if (mode === 'guided') {
+    if (view === 'guided' && !guidedQuery) {
       const result = findByPurpose(catalog, guideCategory, guidePurpose, options());
       if (!result) return;
       const matches = new Map(result.entries.map(entry => [entry.item.id, entry.match]));
       const candidates = compareCandidates(result.entries.map(entry => entry.item), options().platform)
         .map(entry => ({ ...entry, guideMatch: matches.get(entry.id) }));
       panel.append(element('h2', result.purpose.name),
-        element('p', candidates.length ? '找到 ' + candidates.length + ' 个扩展，可以先点卡片看看。' : '这个系统下暂时没找到匹配的扩展。', 'muted'));
+        element('p', candidates.length ? '找到 ' + candidates.length + ' 个候选 · 整行可点开看详情，右侧按钮直接下载。' : '这个场景在当前系统下没找到匹配的扩展，可以在上面换句话再搜。', 'muted'));
       if (compatible.checked) {
         const all = findByPurpose(catalog, guideCategory, guidePurpose, { ...options(), compatibleOnly: false });
         const hidden = (all?.entries.length ?? 0) - candidates.length;
         if (hidden > 0) {
-          const show = element('button', '查看其他系统候选 · ' + hidden + ' 个', 'detail-action');
+          const show = element('button', '另有 ' + hidden + ' 个在别的系统上能用 · 全部显示', 'guide-cta');
           show.type = 'button';
           show.addEventListener('click', () => {
             compatible.checked = false;
@@ -793,27 +804,33 @@ export function mountCompass(
           panel.append(show);
         }
       }
-      if (!candidates.length) return;
+      if (!candidates.length) {
+        const ask = element('button', '在上面用一句话重新搜 →', 'guide-cta');
+        ask.type = 'button';
+        ask.addEventListener('click', () => input.focus());
+        panel.append(ask);
+        return;
+      }
       const relevant = (entry: Entry) => entry.evidence.features.filter(feature => result.purpose.conditions.includes(feature.label)).length;
       candidates.sort((a, b) => relevant(b) - relevant(a) || a.id.localeCompare(b.id));
       resultCards(candidates, panel);
       const comparison = conditionComparison(candidates, [...new Set([...result.purpose.conditions, '上下文开销', '接入要求'])]);
       if (comparison) {
         const advanced = element('details', undefined, 'guide-advanced');
-        advanced.append(element('summary', '详细对比 · 配置、开销和公开依据'), comparison);
+        advanced.append(element('summary', '展开对比表 · 谁有这个能力、要什么配置、费多少上下文'), comparison);
         panel.append(advanced);
       }
       return;
     }
-    if (!submitted) return;
-    if (mode === 'name-search') {
+    if (view !== 'guided' && !submitted) return;
+    if (view === 'name-search') {
       const matches = findByName(catalog, submitted, options());
-      panel.append(element('h2', '名称搜索结果'), element('p', '找到 ' + matches.length + ' 个扩展', 'muted'));
-      if (!matches.length) panel.append(element('p', '当前筛选下没有名称匹配的扩展。'));
+      panel.append(element('h2', '名称搜索结果'), element('p', '找到 ' + matches.length + ' 个扩展 · 整行可点开看详情', 'muted'));
+      if (!matches.length) panel.append(element('p', '当前筛选下没有名称匹配的扩展，可以只输入名字的一小段试试。', 'muted'));
       else resultCards(matches.map(item => receipt(item, options().platform)), panel);
       return;
     }
-    if (mode === 'idea') {
+    if (view === 'idea') {
       const result = checkIdea(catalog, submitted, options().platform);
       panel.append(element('h2', '开发者查重结果'),
         element('p', result.indicator + ' · 检出 ' + result.matched + ' 个结果 / 扫描 ' + result.scanned + ' 条 · 最多展示 6 个', 'muted'));
@@ -834,10 +851,16 @@ export function mountCompass(
       }
       return;
     }
-    const result = recommend(catalog, submitted, options());
-    panel.append(element('h2', '需求匹配结果'), element('p', result.platform + ' · '
-      + (result.compatibleOnly ? '仅兼容项' : '包括其他系统') + (sortMatchesByScore ? ' · 同用途内按市场分排列' : result.preferLight ? ' · 同用途内按上下文档位排列' : ' · 同用途内按包名排列'), 'muted'));
-    panel.append(element('p', '对比依据来自市场收录的作者简介和工具声明。计数覆盖当前筛选下的同用途候选。', 'muted'));
+    const result = recommend(catalog, view === 'guided' ? guidedQuery : submitted, options());
+    if (view === 'guided') {
+      const back = element('button', '← 回到场景浏览', 'guide-cta');
+      back.type = 'button';
+      back.addEventListener('click', () => { guidedQuery = ''; renderQuery(); });
+      panel.append(back);
+    }
+    panel.append(element('h2', '按你说的需求找到的扩展'), element('p', result.platform + ' · '
+      + (result.compatibleOnly ? '只看能用的' : '包括其他系统的') + (sortMatchesByScore ? ' · 同用途内市场分高的在前' : result.preferLight ? ' · 同用途内费上下文少的在前' : ' · 同用途内按包名排'), 'muted'));
+    panel.append(element('p', '依据来自作者的公开简介和工具声明，点每行里的条目可以看原文。', 'muted'));
     const sortLabel = element('label', undefined, 'match-sort');
     const sort = element('input');
     sort.type = 'checkbox';
@@ -847,12 +870,12 @@ export function mountCompass(
       renderQuery();
       panel.querySelector<HTMLInputElement>('.match-sort input')?.focus();
     });
-    sortLabel.append(sort, ' 按市场分查看同用途候选');
+    sortLabel.append(sort, ' 同用途内改按市场分排');
     panel.append(sortLabel);
-    if (!result.needs.length) panel.append(element('p', '请输入具体用途，例如听歌或记录日程。'));
+    if (!result.needs.length) panel.append(element('p', '这句话拆不出具体用途，换个说法试试，例如「听歌」「连 QQ 群」「记日程」。', 'muted'));
     for (const need of result.needs) {
       const node = element('section', undefined, 'result');
-      node.append(element('h3', need.need + (need.section ? ' · ' + need.section : '')),
+      node.append(element('h3', need.need + (need.section ? ' · ' + plain(need.section) : '')),
         element('p', '匹配 ' + need.candidateCount + ' 个扩展', 'muted'));
       const comparison = conditionComparison(need.lanes.flatMap(lane => lane.candidates));
       if (comparison) node.append(comparison);
@@ -866,37 +889,38 @@ export function mountCompass(
         node.append(grid);
       }
       const section = Object.keys(sections).find(key => sections[key as Section] === need.section);
-      if (section) node.append(link('浏览该分区', '#' + section));
+      if (section) node.append(link('跳到这个分区', '#' + section));
       panel.append(node);
     }
   }
 
-  const modes = ['guided', 'name-search', 'recommend', 'idea'] as const;
-  function setMode(value: typeof mode) {
-    mode = value;
+  const views = ['guided', 'name-search', 'idea'] as const;
+  function setView(value: typeof view) {
+    view = value;
     submitted = '';
-    for (const id of modes) get(id).setAttribute('aria-pressed', String(mode === id));
-    form.hidden = mode === 'guided';
-    get('guide-picker').hidden = mode !== 'guided';
-    if (mode === 'guided') {
-      renderGuide();
-    } else {
-      const labels = {
-        'name-search': ['搜索扩展', '输入扩展名或 npm 包名，比如定时管家'],
-        recommend: ['生成推荐', '我是 Mac，想听歌、连 QQ 群，还能记日程，别太费 Token'],
-        idea: ['查找相似扩展', '我想做一个可以查天气和提醒降雨的扩展'],
-      };
-      [get('submit').textContent, input.placeholder] = labels[mode];
-    }
+    guidedQuery = '';
+    get('guided').hidden = view === 'guided';
+    get('name-search').hidden = view === 'name-search';
+    get('idea').hidden = view === 'idea';
+    get('guide-picker').hidden = view !== 'guided';
+    if (view === 'guided') renderGuide();
+    const labels: Record<string, [string, string]> = {
+      guided: ['帮我找', '例如：一起听歌、连 QQ 群、到点提醒我喝水'],
+      'name-search': ['搜索', '输入扩展名或包名的一部分，比如：定时'],
+      idea: ['查重复', '描述你想做的扩展，比如：能查天气、提醒带伞'],
+    };
+    [get('submit').textContent, input.placeholder] = labels[view];
     panel.replaceChildren();
-    if (catalog && mode === 'guided') renderQuery();
+    if (catalog) renderQuery();
   }
 
-  for (const id of modes) get(id).addEventListener('click', () => setMode(id));
-  setMode('guided');
+  for (const id of views) get(id).addEventListener('click', () => setView(id));
+  setView('guided');
   form.addEventListener('submit', event => {
     event.preventDefault();
-    submitted = input.value.trim();
+    const text = input.value.trim();
+    if (view === 'guided') guidedQuery = text;
+    else submitted = text;
     if (catalog) renderQuery();
   });
   for (const control of [platform, compatible, order]) control.addEventListener('change', () => {
@@ -905,38 +929,6 @@ export function mountCompass(
     renderQuery();
   });
 
-  const translate = get<HTMLButtonElement>('translate');
-  const translationStatus = get('translate-status');
-  const translationOptions = element('select');
-  translationOptions.setAttribute('aria-label', '待下载的翻译语言包');
-  translate.before(translationOptions);
-  const languageNames = new Intl.DisplayNames(['zh-CN'], { type: 'language', fallback: 'code' });
-  let enabled = false;
-  function refreshLanguageOptions() {
-    const selected = translationOptions.value;
-    const languages = [...pendingLanguages];
-    if (!enabled && !languages.includes('en')) languages.unshift('en');
-    translationOptions.replaceChildren(...languages.map(language => new Option(languageNames.of(language) ?? language, language)));
-    if (languages.includes(selected)) translationOptions.value = selected;
-    translationOptions.hidden = !canEnableTranslation || !languages.length;
-    translate.hidden = translationOptions.hidden;
-  }
-  refreshLanguageOptions();
-  const unsubscribe = onLanguagesChange(refreshLanguageOptions);
-  if (!canEnableTranslation) translationStatus.textContent = '已收录的中文译文自动显示。完整自动翻译使用支持内置翻译的桌面浏览器。';
-  translate.addEventListener('click', async () => {
-    translate.disabled = true;
-    translationStatus.textContent = '正在准备本地翻译语言包…';
-    const ready = await enableTranslation(translationOptions.value || 'en');
-    enabled ||= ready;
-    translationStatus.textContent = ready ? '支持的语种自动译为中文。其他语种首次使用可下载安装语言包。' : '语言包暂不可用，当前显示原文和已收录译文。';
-    translate.disabled = false;
-    refreshLanguageOptions();
-    if (ready && catalog) {
-      renderShelves();
-      renderQuery();
-    }
-  });
   const top = root.querySelector('.top')!;
   const resize = new ResizeObserver(() => root.style.setProperty('--sticky-height', top.getBoundingClientRect().height + 'px'));
   resize.observe(top);
@@ -951,7 +943,6 @@ export function mountCompass(
   });
   return () => {
     resize.disconnect();
-    unsubscribe();
     if (modal.open) modal.close();
   };
 }
