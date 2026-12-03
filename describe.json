@@ -80,31 +80,7 @@
           "query"
         ]
       }
-    },
-    {
-      "name": "compass_open_overlay",
-      "description": "「打开扩展指南针」「打开推荐扩展」「打开扩展指南针桌面箱庭」均指打开桌面箱庭。应操作者的请求，在运行 Cortico 的电脑打开扩展指南针桌面箱庭。macOS 和支持 WebView2 的 Windows 优先打开透明置顶窗口，必要时打开浏览器。",
-      "summary": {
-        "zh": "打开扩展指南针桌面箱庭。",
-        "en": "Open the Extension Compass desktop overlay."
-      },
-      "tags": [
-        "act"
-      ],
-      "parameters": {
-        "type": "object",
-        "properties": {}
-      }
     }
   ],
-  "events": [
-    {
-      "type": "compass.overlay_opened",
-      "trigger": "preempt",
-      "description": {
-        "zh": "本机操作者打开指南针箱庭的实际结果。",
-        "en": "Result of a local command to open the Compass overlay."
-      }
-    }
-  ]
+  "events": []
 }

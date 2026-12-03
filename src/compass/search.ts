@@ -1,4 +1,4 @@
-import { compareEvidence, comparisonEvidence, qqRole, qqTopic } from './evidence.ts';
+import { compareEvidence, comparisonEvidence, qqRole, qqTopic, withoutSupportContacts } from './evidence.ts';
 import { sections, topics } from './topics.ts';
 import { platforms, type Catalog, type Package, type Platform } from './types.ts';
 
@@ -35,27 +35,53 @@ const normalized = (value: string) => value.toLowerCase().replace(/[_-]+/g, ' ')
 
 function words(query: string): string[] {
   const clean = query.replace(/我想做一个|我想找一个|我想要|我想做|开发一个|扩展|插件|最好|可以|希望|请推荐/g, ' ');
-  return [...new Set(normalized(clean).match(/[a-z\d]{2,}|[\p{Script=Han}]{2,}/gu) ?? [])].slice(0, 24);
+  const extract = (text: string) => [...new Set(normalized(text).match(/[a-z\d]{2,}|[\p{Script=Han}]{2,}/gu) ?? [])].slice(0, 24);
+  const cleaned = extract(clean);
+  if (cleaned.length) return cleaned;
+  const raw = extract(query);
+  if (raw.length) return raw;
+  const single = normalized(query);
+  return single ? [single] : [];
 }
 
+// Match tiers are lexicographic: popularity never overrides a stronger field match.
+const aliases = [
+  ['game', 'gaming', '游戏', '陪玩'], ['im', '聊天', '社交'],
+  ['voice', '语音'], ['video', '视频'], ['companion', '陪伴'],
+  ['memory', '记忆'], ['browser', 'internet', '网页', '搜索', '浏览器'],
+  ['music', '音乐', '听歌', '点歌'], ['calendar', '日历'],
+];
+function expanded(value: string): string[] {
+  return [...new Set([value, ...aliases.filter(group => group.includes(value)).flat()])];
+}
 function rank(catalog: Catalog, query: string, options: Options, group?: string, preferLight = false, filterRisk = true) {
-  const terms = words(query);
+  const terms = words(query).flatMap(expanded);
   const needle = normalized(query);
   return catalog.packages.flatMap(item => {
     if ((options.compatibleOnly && !compatibility(item, options.platform).allowed) || (filterRisk && deprecated(item))) return [];
-    const identity = normalized(item.id + ' ' + item.name);
-    const toolText = normalized((item.tools ?? []).map(tool => tool.name + ' ' + tool.description).join(' '));
-    const source = normalized(item.description);
-    const hits = terms.filter(term => identity.includes(term) || source.includes(term) || toolText.includes(term));
-    const topic = !!group && item.topics.includes(group);
-    const direct = needle === normalized(item.id) || needle === normalized(item.name);
-    if (!topic && !hits.length && !direct) return [];
-    const scopeMismatch = group === 'QQ 群与 OneBot' && item.section !== 'chat';
-    const relevance = (direct ? 100 : 0) + (item.group === group && group ? 28 : topic ? 4 : 0) - (scopeMismatch ? 16 : 0)
-      + hits.reduce((sum, word) => sum + (identity.includes(word) ? 5 : toolText.includes(word) ? 3 : 2), 0);
-    const light = preferLight ? (item.context.label === '上下文极轻' ? 9 : item.context.label === '适中' ? 5 : 0) : 0;
-    return [{ item, hits, topic, relevance, light }];
-  }).sort((a, b) => (b.relevance + b.light - b.item.score.penalty) - (a.relevance + a.light - a.item.score.penalty) || ranked(a.item, b.item));
+    const names = [normalized(item.id), normalized(item.name)];
+    const metadata = normalized([...item.tags.flatMap(tag => expanded(normalized(tag))),
+      ...(item.metadata?.keywords ?? []), sections[item.section], item.metadata?.author ?? '',
+      ...(item.metadata?.maintainers ?? [])].join(' '));
+    const source = normalized(withoutSupportContacts(item.description) + ' ' +
+      (item.tools ?? []).map(tool => tool.name + ' ' + tool.description).join(' '));
+    const direct = names.includes(needle);
+    const nameHits = words(query).filter(term => names.some(name => name.includes(term)));
+    const metaHits = terms.filter(term => term === 'im' ? item.tags.includes('im') || item.tags.includes('qq') : metadata.includes(term));
+    const sourceHits = words(query).filter(term => source.includes(term));
+    const topic = !!group && (item.topics.includes(group) || item.group === group);
+    if (!direct && !nameHits.length && !metaHits.length && !sourceHits.length && !topic) return [];
+    const tier = direct || nameHits.length ? 1 : metaHits.length || topic ? 2 : 3;
+    const relevance = direct ? 100 : names.some(name => name.startsWith(needle)) ? 60 :
+      nameHits.length * 8 + metaHits.length * 4 + sourceHits.length + (topic ? 4 : 0);
+    const light = preferLight ? (item.context.label === '上下文极轻' ? 2 : item.context.label === '适中' ? 1 : 0) : 0;
+    return [{ item, hits: [...new Set([...nameHits, ...metaHits, ...sourceHits])], topic, tier, relevance, light }];
+  }).sort((a, b) => a.tier - b.tier || b.relevance - a.relevance || b.light - a.light ||
+    (b.item.score.downloads ?? -1) - (a.item.score.downloads ?? -1) || ranked(a.item, b.item));
+}
+
+export function searchCatalog(catalog: Catalog, query: string, options: Options) {
+  return rank(catalog, query, options, undefined, false, false).map(result => result.item);
 }
 
 export function receipt(item: Package, platform: Platform) {
@@ -81,26 +107,8 @@ export function recommend(catalog: Catalog, query: string, options: Options) {
   return {
     asOf: catalog.generatedAt, platform: platforms[target.platform], compatibleOnly: target.compatibleOnly, preferLight: light,
     needs: needs.map(need => {
-      const hits = need.topic === qqTopic
-        ? catalog.packages.flatMap(item => {
-          const lane = qqRole(item);
-          if (!lane || (target.compatibleOnly && !compatibility(item, target.platform).allowed)) return [];
-          return [{ item, lane, matched: ['公开 QQ 接入或专项工具声明'] }];
-        })
-        : rank(catalog, need.query, target, need.topic, false, false)
-          .filter(result => !need.topic || result.item.group === need.topic ||
-            (result.item.topics.includes(need.topic) && result.hits.length > 0 &&
-              topics.find(([topic]) => topic === need.topic)?.[2].test(result.item.name + ' ' + result.item.id)))
-          .map(({ item, hits }) => ({ item, lane: need.topic || '关键词匹配', matched: hits }));
-      // Within each use case use a neutral, reproducible package-name order.
-      hits.sort((a, b) => {
-        if (light && a.item.context.label !== b.item.context.label) {
-          const weight = (item: Package) => item.context.label === '上下文极轻' ? 0 : item.context.label === '适中' ? 1 : item.context.chars === null ? 3 : 2;
-          const difference = weight(a.item) - weight(b.item);
-          if (difference) return difference;
-        }
-        return a.item.id.localeCompare(b.item.id);
-      });
+      const hits = rank(catalog, need.query, target, need.topic, light, false)
+        .map(({ item, hits }) => ({ item, lane: need.topic === qqTopic ? qqRole(item) ?? '相关扩展' : need.topic || '关键词匹配', matched: hits }));
       const lanes = new Map<string, { lane: string; candidates: (ReturnType<typeof receipt> & { matched: string[] })[] }>();
       for (const { item, lane, matched } of hits) {
         const bucket = lanes.get(lane) ?? { lane, candidates: [] };
@@ -108,8 +116,12 @@ export function recommend(catalog: Catalog, query: string, options: Options) {
         lanes.set(lane, bucket);
       }
       const laneOrder = ['QQ 官方接口', 'QQ 机器人接入', 'OneBot／QQ 桥接', 'QQ 专项能力'];
+      const laneRank = (lane: string) => {
+        const index = laneOrder.indexOf(lane);
+        return index === -1 ? laneOrder.length : index;
+      };
       return { need: need.topic || need.query, section: need.section || (hits[0] ? sections[hits[0].item.section] : null),
-        candidateCount: hits.length, lanes: [...lanes.values()].sort((a, b) => laneOrder.indexOf(a.lane) - laneOrder.indexOf(b.lane))
+        candidateCount: hits.length, lanes: [...lanes.values()].sort((a, b) => laneRank(a.lane) - laneRank(b.lane))
           .map(lane => ({ ...lane, candidates: compareEvidence(lane.candidates) })) };
     }),
   };

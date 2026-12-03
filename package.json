@@ -1,6 +1,6 @@
 {
   "name": "cortico-world-compass",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "description": "按场景浏览、推荐、对比及查重 Cortico 市场扩展",
   "type": "module",
   "main": "./src/world/index.ts",
@@ -25,11 +25,7 @@
     "dist/compass-panel.js",
     "dist/index.html",
     "dist/client.js",
-    "dist/style.css",
-    "overlay/main.swift",
-    "overlay/compass-overlay-macos",
-    "overlay/compass-overlay-win32.exe",
-    "overlay/WebView2Loader.dll"
+    "dist/style.css"
   ],
   "cortico": {
     "kind": "world",
@@ -57,8 +53,7 @@
     "preview": "node src/web/serve.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
-    "prepack": "npm run typecheck && npm test && npm run build",
-    "build:native": "swiftc -O -target arm64-apple-macosx12.0 overlay/main.swift -o overlay/compass-overlay-macos"
+    "prepack": "npm run typecheck && npm test && npm run build"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

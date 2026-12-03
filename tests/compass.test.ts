@@ -1,4 +1,3 @@
-import { CompassOverlay } from '../src/world/overlay.ts';
 import { findByName, findByPurpose, guide } from '../src/compass/guide.ts';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
@@ -73,7 +72,7 @@ test('World mounts and handles all three tools using the bundled index', async (
   const declarationOnly = await instance.webUi?.()?.invoke?.('compass', 'snapshot', ['enhanced-catalog.json']) as Catalog;
   assert.equal(declarationOnly.packages.length, catalog.packages.length);
   await instance.start({ store: { latestCursor: () => 0 } } as Parameters<typeof instance.start>[0]);
-  for (const tool of instance.tools().filter(tool => tool.name !== 'compass_open_overlay')) {
+  for (const tool of instance.tools()) {
     const result = await tool.handler({ query: '音乐点歌' }, {} as Parameters<typeof tool.handler>[1]);
     assert.equal(typeof result === 'string' ? undefined : result.failed, undefined);
     const payload = JSON.parse(typeof result === 'string' ? result : result.text);
@@ -88,31 +87,108 @@ test('World mounts and handles all three tools using the bundled index', async (
   await instance.stop();
 });
 
-test('short local commands open once and ordinary requests do not open the overlay', async t => {
-  const open = t.mock.method(CompassOverlay.prototype, 'open', async () => 'overlay' as const);
-  const instance = world.create({} as Parameters<typeof world.create>[0]);
-  let cursor = 0;
-  let events: unknown[] = [];
-  const replies: string[] = [];
-  await instance.start({
-    store: { latestCursor: () => cursor, range: () => events },
-    pushEvent: async (event: { text?: string }) => { replies.push(event.text ?? ''); },
-  } as unknown as Parameters<typeof instance.start>[0]);
-  t.after(() => instance.stop());
-  const deliver = async (text: string, senderKey = 'desktop-pet.chat') => {
-    cursor++;
-    events = [{ cursor, type: 'desktop-pet.message', senderKey, meta: { text, via: 'chat' }, ts: new Date().toISOString() }];
-    instance.onRunPhase?.({ state: 'delivering' } as Parameters<NonNullable<typeof instance.onRunPhase>>[0]);
-    await new Promise<void>(resolve => setImmediate(resolve));
-  };
-  await deliver('请推荐几个扩展');
-  await deliver('打开扩展指南针', 'qq.friend');
-  assert.equal(open.mock.callCount(), 0);
-  for (const command of ['打开扩展指南针', '打开推荐扩展', '打开扩展指南针桌面箱庭']) await deliver(command);
-  assert.equal(open.mock.callCount(), 3);
-  const tool = instance.tools().find(item => item.name === 'compass_open_overlay')!;
-  await tool.handler({}, {} as Parameters<typeof tool.handler>[1]);
-  assert.equal(open.mock.callCount(), 3);
-  assert.ok(replies.every(text => text.includes('已打开')));
-  assert.equal(replies.length, 3);
+test('full-field search recalls every game tag without name restrictions', async () => {
+  const { searchCatalog } = await import('../src/compass/search.ts');
+  const all = { platform: 'unknown', compatibleOnly: false } as const;
+  for (const query of ['游戏', '陪玩']) {
+    const ids = new Set(searchCatalog(catalog, query, all).map(item => item.id));
+    for (const item of catalog.packages.filter(item => item.tags.includes('game'))) assert.ok(ids.has(item.id), item.id);
+    assert.ok(searchCatalog(catalog, query, all).some(item => /我的世界/.test(item.name)));
+  }
+  assert.ok(!searchCatalog(catalog, 'QQ', all).some(item => item.id === 'cortico-world-parlor'));
+  const calendars = searchCatalog(catalog, '日历', options);
+  assert.ok(calendars.length > 0 && calendars.length <= 5);
+  assert.ok(calendars.some(item => item.metadata?.keywords?.includes('calendar')));
+  assert.equal(searchCatalog(catalog, 'zz987654321nonexistent', all).length, 0);
+  assert.ok(searchCatalog(catalog, '扩展', all).some(item => item.id === 'cortico-world-compass'));
+  assert.ok(searchCatalog(catalog, '插件', all).length > 0);
+});
+
+test('identity precedes metadata and description regardless of popularity', async () => {
+  const { searchCatalog } = await import('../src/compass/search.ts');
+  const seed = catalog.packages[0];
+  const make = (id: string, name: string, description: string, keywords: string[], downloads: number) => ({
+    ...seed, id, name, description, tags: [], topics: [], group: null, tools: [],
+    metadata: { keywords }, score: { ...seed.score, downloads },
+  });
+  const sample = { ...catalog, packages: [
+    make('source', '说明命中', 'needle', [], 10000),
+    make('metadata', '关键词命中', '', ['needle'], 1000),
+    make('needle', '名字命中', '', [], 1),
+  ] };
+  assert.deepEqual(searchCatalog(sample, 'needle', { platform: 'unknown', compatibleOnly: false }).map(item => item.id), ['needle', 'metadata', 'source']);
+});
+
+test('recommend QQ places fallback lane after explicit QQ role lanes', () => {
+  const lanes = recommend(catalog, 'QQ', options).needs[0]?.lanes.map(lane => lane.lane) ?? [];
+  const fallbackIndex = lanes.indexOf('相关扩展');
+  assert.ok(fallbackIndex === -1 || fallbackIndex === lanes.length - 1, 'unexpected lane order: ' + lanes.join(', '));
+});
+
+test('every indexed package is discoverable by id, display name, and author', async () => {
+  const { searchCatalog } = await import('../src/compass/search.ts');
+  const all = { platform: 'unknown', compatibleOnly: false } as const;
+  for (const item of catalog.packages) {
+    const byId = searchCatalog(catalog, item.id, all);
+    assert.equal(byId[0]?.id, item.id, 'missing or misranked by id: ' + item.id);
+    if (item.name.trim().length >= 2) {
+      assert.ok(searchCatalog(catalog, item.name, all).some(hit => hit.id === item.id), 'missing by name: ' + item.name);
+    }
+    const author = item.metadata?.author?.trim();
+    if (author && author.length >= 2) {
+      assert.ok(searchCatalog(catalog, author, all).some(hit => hit.id === item.id), 'missing by author: ' + author + ' for ' + item.id);
+    }
+  }
+});
+
+test('hot and rising rankings stay sorted, transparent, and respect platform compatibility', async () => {
+  const { buildRanking } = await import('../src/compass/rankings.ts');
+  const hot = buildRanking(catalog, 'hot', options, 30);
+  assert.ok(hot.entries.length > 0 && hot.entries.length <= 30);
+  assert.ok(hot.window?.start && hot.window?.end);
+  for (let i = 0; i < hot.entries.length; i++) {
+    assert.equal(hot.entries[i].rank, i + 1);
+    assert.ok(hot.entries[i].compatibility.allowed);
+    if (i > 0) assert.ok((hot.entries[i - 1].score.downloads ?? 0) >= (hot.entries[i].score.downloads ?? 0));
+  }
+  const rising = buildRanking(catalog, 'rising', options, 30);
+  assert.ok(rising.entries.length > 0 && rising.entries.length <= 30);
+  for (let i = 0; i < rising.entries.length; i++) {
+    assert.equal(rising.entries[i].rank, i + 1);
+    assert.ok(rising.entries[i].compatibility.allowed);
+    assert.ok(rising.entries[i].freshNote);
+    if (i > 0) assert.ok(rising.entries[i - 1].metricValue >= rising.entries[i].metricValue);
+  }
+});
+
+test('i18n resolves zh / zh-Hant / en / ja with safe fallbacks and covers every guide purpose', async () => {
+  const { getStrings, LANG_OPTIONS, resolveLang } = await import('../src/web/strings.ts');
+  assert.equal(resolveLang('zh-CN'), 'zh');
+  assert.equal(resolveLang('zh'), 'zh');
+  assert.equal(resolveLang('zh-TW'), 'zh-Hant');
+  assert.equal(resolveLang('zh-HK'), 'zh-Hant');
+  assert.equal(resolveLang('zh-Hant'), 'zh-Hant');
+  assert.equal(resolveLang('ja'), 'ja');
+  assert.equal(resolveLang('ja-JP'), 'ja');
+  assert.equal(resolveLang('en-US'), 'en');
+  assert.equal(resolveLang('fr-FR'), 'en');
+  assert.equal(resolveLang('de'), 'en');
+  assert.equal(resolveLang('ko'), 'en');
+  assert.equal(resolveLang(''), 'en');
+
+  for (const { value } of LANG_OPTIONS) {
+    const s = getStrings(value);
+    assert.equal(s.lang, value);
+    assert.ok(s.brandName && s.heroTitle && s.searchSubmit);
+    for (const key of ['fresh', 'chat', 'media', 'daily', 'game', 'web_work', 'infra'] as const) {
+      assert.ok(s.sectionNames[key], `${value} missing sectionNames.${key}`);
+      assert.ok(s.shortNavNames[key], `${value} missing shortNavNames.${key}`);
+    }
+    for (const category of guide) {
+      for (const purpose of category.purposes) {
+        const entry = s.guidePurposes[purpose.id];
+        assert.ok(entry?.name && entry?.example, `${value} missing guidePurposes.${purpose.id}`);
+      }
+    }
+  }
 });
