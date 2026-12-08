@@ -1,0 +1,116 @@
+name: Release Extension (GitHub + Pages + npm)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing git tag to release (e.g. v0.1.25)'
+        required: true
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Verify build, types, and tests
+        run: npm run verify
+
+      - name: Resolve version and channel
+        id: meta
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          fi
+          VERSION="${TAG#v}"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          if [ "$VERSION" != "$PKG_VERSION" ]; then
+            echo "Tag version ($VERSION) does not match package.json version ($PKG_VERSION)" >&2
+            exit 1
+          fi
+          if [[ "$VERSION" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "npm_tag=next" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "npm_tag=latest" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Pack tarball
+        id: pack
+        run: |
+          TARBALL="$(npm pack --ignore-scripts | tail -n 1)"
+          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
+          ls -lh "$TARBALL"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PRERELEASE_FLAG=""
+          if [ "${{ steps.meta.outputs.prerelease }}" = "true" ]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          if gh release view "${{ steps.meta.outputs.tag }}" >/dev/null 2>&1; then
+            gh release upload "${{ steps.meta.outputs.tag }}" "${{ steps.pack.outputs.tarball }}" --clobber
+          else
+            gh release create "${{ steps.meta.outputs.tag }}" "${{ steps.pack.outputs.tarball }}" \
+              $PRERELEASE_FLAG \
+              --title "扩展指南针 ${{ steps.meta.outputs.tag }}" \
+              --generate-notes
+          fi
+
+      - name: Sync gh-pages
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin gh-pages || true
+          rm -rf /tmp/gh-pages-out
+          if git rev-parse --verify origin/gh-pages >/dev/null 2>&1; then
+            git worktree add -B gh-pages /tmp/gh-pages-out origin/gh-pages
+          else
+            git worktree add --orphan -b gh-pages /tmp/gh-pages-out
+          fi
+          for f in dist/index.html dist/client.js dist/style.css data/enhanced-catalog.json data/release-history.json data/discussions.json; do
+            if [ -f "$f" ]; then cp "$f" /tmp/gh-pages-out/; fi
+          done
+          touch /tmp/gh-pages-out/.nojekyll
+          git -C /tmp/gh-pages-out add -A
+          if ! git -C /tmp/gh-pages-out diff --cached --quiet; then
+            git -C /tmp/gh-pages-out commit -m "Deploy gh-pages for ${{ steps.meta.outputs.version }}"
+            git -C /tmp/gh-pages-out push origin gh-pages
+          fi
+
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "${NODE_AUTH_TOKEN}" ]; then
+            npm publish "${{ steps.pack.outputs.tarball }}" --tag "${{ steps.meta.outputs.npm_tag }}" --access public
+          else
+            # Fallback to npm Trusted Publishing (OIDC) when configured on npmjs.com
+            npm publish "${{ steps.pack.outputs.tarball }}" --tag "${{ steps.meta.outputs.npm_tag }}" --provenance --access public
+          fi
