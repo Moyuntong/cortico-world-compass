@@ -15,9 +15,12 @@ export async function postInstall<T>(url: string, body: unknown, init?: RequestI
     headers: { 'Content-Type': 'application/json', ...init?.headers },
     body: JSON.stringify(body),
   });
-  const result = await response.json().catch(() => null);
+  const result: unknown = await response.json().catch(() => null);
   if (!response.ok || !result) {
-    throw new Error(typeof result?.error === 'string' ? result.error : `Coo 安装接口响应异常（HTTP ${response.status}）`);
+    const serverError = typeof result === 'object' && result !== null && 'error' in result && typeof (result as { error?: unknown }).error === 'string'
+      ? (result as { error: string }).error
+      : null;
+    throw new Error(serverError ?? `Coo 安装接口响应异常（HTTP ${response.status}）`);
   }
   return result as T;
 }

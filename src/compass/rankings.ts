@@ -1,4 +1,4 @@
-import { compatibility, isFresh, receipt } from './search.ts';
+import { compatibility, receipt } from './search.ts';
 import type { Catalog, Package, Platform } from './types.ts';
 
 export type RankingId = 'hot' | 'rising';
@@ -22,6 +22,14 @@ function latestWindow(items: Package[]): { start: string; end: string } | null {
     if (item.score.window) return item.score.window;
   }
   return null;
+}
+
+export function isRisingCandidate(item: Package, catalog: Pick<Catalog, 'generatedAt' | 'officialNewDays'>): boolean {
+  const now = Date.parse(catalog.generatedAt);
+  return item.fresh.some(({ date }) => {
+    const age = now - Date.parse(date);
+    return age >= 0 && age <= (catalog.officialNewDays ?? 14) * 86_400_000;
+  });
 }
 
 export function buildRanking(catalog: Catalog, id: RankingId, options: RankingOptions, limit = 50): RankingBoard {
@@ -52,10 +60,10 @@ export function buildRanking(catalog: Catalog, id: RankingId, options: RankingOp
     };
   }
 
-  const risingMetric = (item: Package) => item.score.adjusted ?? item.score.downloads ?? 0;
+  const risingMetric = (item: Package) => item.score.adjusted ?? 0;
   const sorted = eligible
-    .filter(item => isFresh(item) && risingMetric(item) > 0)
-    .sort((a, b) => risingMetric(b) - risingMetric(a) || (b.score.downloads ?? 0) - (a.score.downloads ?? 0) || a.id.localeCompare(b.id))
+    .filter(item => isRisingCandidate(item, catalog) && risingMetric(item) > 0)
+    .sort((a, b) => risingMetric(b) - risingMetric(a) || a.id.localeCompare(b.id))
     .slice(0, limit);
 
   return {
@@ -75,4 +83,35 @@ export function buildRanking(catalog: Catalog, id: RankingId, options: RankingOp
       };
     }),
   };
+}
+
+export function useRegistryRanking(
+  candidates: readonly Package[],
+  id: RankingId,
+  registry: Readonly<Record<string, number>>,
+): boolean {
+  const observed = candidates.filter(pkg => (id === 'hot' ? pkg.score.downloads : pkg.score.adjusted) !== null).length;
+  return candidates.filter(pkg => Object.hasOwn(registry, pkg.id)).length > observed;
+}
+
+
+export function withRegistryCounts(candidates: readonly Package[], id: RankingId, registry: Readonly<Record<string, number>>): Package[] {
+  return candidates.map(pkg => {
+    const count = Object.hasOwn(registry, pkg.id) ? registry[pkg.id]! : null;
+    return { ...pkg, score: {
+      ...pkg.score,
+      ...(id === 'hot' ? { downloads: count } : { adjusted: count }),
+      window: null,
+    } };
+  });
+}
+
+export function matchRankingCandidates(candidates: readonly Package[], query: string): Package[] {
+  const normalize = (text: string) => text.normalize('NFKC').toLowerCase();
+  const terms = normalize(query).trim().split(/\s+/).filter(Boolean);
+  return candidates.filter(pkg => {
+    const fields = [pkg.name, pkg.id, pkg.metadata?.author, ...(pkg.metadata?.maintainers ?? [])]
+      .filter((field): field is string => Boolean(field)).map(normalize);
+    return terms.every(term => fields.some(field => field.includes(term)));
+  });
 }

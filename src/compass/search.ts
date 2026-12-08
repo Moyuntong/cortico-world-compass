@@ -1,4 +1,4 @@
-import { compareEvidence, comparisonEvidence, qqRole, qqTopic, withoutSupportContacts } from './evidence.ts';
+import { compareEvidence, comparisonEvidence, discoveryEvidence, qqRole, qqTopic, withoutSupportContacts } from './evidence.ts';
 import { sections, topics } from './topics.ts';
 import { platforms, type Catalog, type Package, type Platform } from './types.ts';
 
@@ -30,8 +30,7 @@ export function isFresh(item: Package, now = Date.now()): boolean {
 
 type Options = { platform: Platform; compatibleOnly: boolean };
 const deprecated = (item: Package) => item.signals.some(signal => signal.label === '已弃用');
-const ranked = (a: Package, b: Package) => (b.score.total ?? -1) - (a.score.total ?? -1) || a.id.localeCompare(b.id);
-const normalized = (value: string) => value.toLowerCase().replace(/[_-]+/g, ' ').trim();
+const normalized = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 function words(query: string): string[] {
   const clean = query.replace(/我想做一个|我想找一个|我想要|我想做|开发一个|扩展|插件|最好|可以|希望|请推荐/g, ' ');
@@ -77,11 +76,117 @@ function rank(catalog: Catalog, query: string, options: Options, group?: string,
     const light = preferLight ? (item.context.label === '上下文极轻' ? 2 : item.context.label === '适中' ? 1 : 0) : 0;
     return [{ item, hits: [...new Set([...nameHits, ...metaHits, ...sourceHits])], topic, tier, relevance, light }];
   }).sort((a, b) => a.tier - b.tier || b.relevance - a.relevance || b.light - a.light ||
-    (b.item.score.downloads ?? -1) - (a.item.score.downloads ?? -1) || ranked(a.item, b.item));
+    (b.item.score.downloads ?? -1) - (a.item.score.downloads ?? -1) || a.item.id.localeCompare(b.item.id));
+}
+
+const searchIntents = [
+  { label: 'QQ 群聊接入', query: /\bqq\b|onebot|napcat/i, keywords: 'qq onebot', capability: true },
+  { label: 'QQ 群消息整理', query: /\bqq\b.*(?:整理|分类|摘要|总结).{0,5}(?:群)?消息|\bqq\b.*(?:群)?消息.{0,5}(?:整理|分类|摘要|总结)/i, keywords: '群消息整理 群消息摘要', capability: true },
+  { label: 'QQ 聊天历史', query: /\bqq\b.*(?:聊天历史|历史消息|旧消息|旧信息|聊天记录)/i, keywords: '聊天历史 历史消息', capability: true },
+  { label: 'QQ 合并转发', query: /\bqq\b.*(?:转发消息|合并转发)/i, keywords: '合并转发', capability: true },
+  { label: '语音转写', query: /语音[\s-]*(?:转写|识别)|(?:语音条?|音频|录音).{0,16}(?:转|变成|变为|变)[\s]*(?:成|为)?[\s]*(?:文字|文本)|(?:语音条?|录音|音频).{0,10}(?:出|生成|加)(?:个)?字幕|听写|speech[ -]to[ -]text|\basr\b/i, keywords: '语音转写 transcription', capability: true },
+  { label: '日程提醒', query: /日程提醒|定时提醒|周期提醒|重复提醒|闹钟|提醒我/i, keywords: '提醒 reminder', capability: true },
+  { label: '日程管理', query: /管理日程|记录日程|日程管理|待办事项/i, keywords: '日程 calendar', capability: true },
+  { label: '塔罗', query: /塔罗|\btarot\b|(?:每日|每天|今天).{0,8}抽.{0,4}(?:一张)?牌/i, keywords: '塔罗 tarot', capability: false },
+  { label: '游戏', query: /游戏|陪玩|\bgam(?:e|ing)\b/i, keywords: '游戏', capability: false },
+  { label: '音乐', query: /听歌|点歌|音乐|\bmusic\b/i, keywords: '音乐', capability: false },
+  { label: '语音合成', query: /语音合成|(?:把)?文字.{0,5}(?:念|读)出来|文字转语音|\btts\b/i, keywords: '语音合成 tts', capability: true },
+  { label: '图像生成', query: /(?:画|生成|做)(?:一)?(?:张|幅|个)?(?:图|图片)|生图|绘图|图像生成/i, keywords: '图像生成 生图', capability: true },
+  { label: '跑团与桌游', query: /跑(?:个|一场)?团|掷骰|桌游/i, keywords: '跑团 桌游', capability: false },
+  { label: '视频陪看', query: /陪看|陪(?:我|你|着)?看/i, keywords: '陪看', capability: true },
+  { label: '网页搜索', query: /网页搜索|搜网页|上网查|联网搜索|web search/i, keywords: '网页搜索', capability: true },
+  { label: '浏览网页', query: /浏览器|浏览网页|打开网页|\bbrowser\b/i, keywords: '浏览器', capability: true },
+] as const;
+
+const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
+const stopWords = new Set('我 你 他 她 的 了 能 会 找 想 想要 一个 几个 有没有 有 可以 帮 负责 支持 扩展 插件 工具 coo world cortico 需要 想找 找个 能不能 用 来 能够 一起 怎么 如何'.split(' '));
+const resultLimit = 12;
+
+function searchTerms(query: string) {
+  return [...new Set([...words(query), ...Array.from(segmenter.segment(normalized(query)))
+    .filter(part => part.isWordLike && part.segment.length >= 2)
+    .map(part => part.segment)])].filter(term => !stopWords.has(term)).slice(0, 24);
+}
+
+export function searchCatalogMatches(catalog: Catalog, query: string, options: Options) {
+  const needle = normalized(query);
+  if (!needle) return [];
+  const intents = searchIntents.filter(intent => intent.query.test(needle));
+  const specificQq = intents.find(intent => ['QQ 群消息整理', 'QQ 聊天历史', 'QQ 合并转发'].includes(intent.label));
+  const required = intents.filter(intent => intent.capability && !(specificQq && intent.label === 'QQ 群聊接入')).map(intent => intent.label);
+  const packageQuery = /^(?:@[^/]+\/)?(?:cortico|coopani|coopanion)-(?:world|provider|bot)-/i.test(query.trim());
+  const exactPackage = catalog.packages.find(item => item.id.toLowerCase() === query.trim().normalize('NFKC').toLowerCase());
+  if (exactPackage) {
+    return !options.compatibleOnly || compatibility(exactPackage, options.platform).allowed
+      ? [{ item: exactPackage, identity: 3, evidence: [], missing: [], score: 0, toolEvidence: 0, fallbackGame: '' }]
+      : [];
+  }
+  const gameName = needle.match(/(?:陪(?:我|你)?(?:一起)?[玩打]|一起[玩打]|帮我玩)\s*[《「]?([^》」？?！!，,。]+?)(?:的(?:扩展|插件)?|吗|吧)?[》」？?！!。]*$/u)?.[1]?.trim();
+  const namedGame = gameName && !/^(?:(?:个|点|一个)?(?:小游戏|游戏)|一局|一会儿)$/u.test(gameName) ? gameName : '';
+  const modelSearch = !namedGame && /模型接入|模型源|模型供应商|模型提供/i.test(needle);
+  const domains = topics.filter(([, , pattern]) => pattern.test(needle)).map(([label]) => label);
+  const indexed = catalog.packages.filter(item => !options.compatibleOnly || compatibility(item, options.platform).allowed)
+    .map(item => ({
+      item,
+      names: [item.id, item.name, item.id.split('/').at(-1) ?? ''].map(normalized),
+      metadata: normalized([...item.tags, ...(item.metadata?.keywords ?? []), item.metadata?.author ?? '',
+        ...(item.metadata?.maintainers ?? [])].join(' ')),
+      body: normalized(withoutSupportContacts(item.description) + ' '
+        + (item.tools ?? []).map(tool => tool.name + ' ' + tool.description).join(' ')),
+    }));
+  const embeddedNames = namedGame ? [] : indexed.map(entry => entry.names[1]!)
+    .filter(name => /^[\p{Script=Han}]{2,}$/u.test(name) && needle.includes(name));
+  const queryTerms = [...new Set([...searchTerms(namedGame || query), ...embeddedNames])];
+  const expansions = namedGame ? [] : [...new Set([...queryTerms.flatMap(expanded), ...intents.flatMap(intent => searchTerms(intent.keywords))])]
+    .filter(term => !queryTerms.includes(term));
+  const terms = packageQuery ? [] : [...queryTerms, ...expansions];
+  const matchesTerm = (entry: typeof indexed[number], term: string) => entry.names.some(name => name.includes(term))
+    || entry.metadata.includes(term) || entry.body.includes(term);
+  const weights = new Map(terms.map(term => [term, Math.log1p(indexed.length / (1 + indexed.filter(entry => matchesTerm(entry, term)).length))]));
+  const rows = indexed.flatMap(entry => {
+    const { item, names, metadata, body } = entry;
+    const identity = names[0] === needle ? 3 : names.includes(needle) ? 2 : Number(names.some(name => name.startsWith(needle)));
+    const mentionsGame = namedGame && (item.section === 'game' || item.tags.includes('game')) && matchesTerm(entry, namedGame);
+    if (modelSearch && !identity && item.kind !== 'provider') return [];
+    if (namedGame && !mentionsGame && !identity) return [];
+    const evidence = required.length ? discoveryEvidence(item).filter(feature => required.some(label => label === feature.label)) : [];
+    const missing = required.filter(label => !evidence.some(feature => feature.label === label));
+    const domain = domains.some(label => label === item.group);
+    const score = terms.reduce((sum, term) => {
+      const field = names.some(name => name.includes(term)) ? 5 : metadata.includes(term) ? 3 : body.includes(term) ? 1 : 0;
+      return sum + field * (weights.get(term) ?? 0) * (queryTerms.includes(term) ? 1 : 0.6);
+    }, 0);
+    if (!identity && !evidence.length && !score && !mentionsGame && !modelSearch) return [];
+    const toolEvidence = evidence.filter(feature => feature.source === '工具声明').length;
+    return [{ item, identity, evidence, missing, score: score + Number(domain) * 2, toolEvidence, fallbackGame: '' }];
+  }).sort((a, b) => Math.floor(b.identity / 2) - Math.floor(a.identity / 2) || Number(b.identity === 3) - Number(a.identity === 3)
+    || b.evidence.length - a.evidence.length || b.identity - a.identity || b.toolEvidence - a.toolEvidence
+    || b.score - a.score || (b.item.score.downloads ?? 0) - (a.item.score.downloads ?? 0) || a.item.id.localeCompare(b.item.id));
+
+  const best = rows[0];
+  if (!best && namedGame) {
+    return indexed.filter(({ item }) => item.section === 'game' && !deprecated(item))
+      .sort((a, b) => Number(b.item.tags.includes('companion')) - Number(a.item.tags.includes('companion')) || a.item.id.localeCompare(b.item.id))
+      .slice(0, 3).map(({ item }) => ({ item, identity: 0, evidence: [], missing: [], score: 0, toolEvidence: 0, fallbackGame: namedGame }));
+  }
+  if (!best) return [];
+  const minScore = best.score * 0.42;
+  const selected = rows.filter(row => row.identity || row.evidence.length || (!specificQq && !best.evidence.length && row.score >= minScore));
+  if (best.evidence.length && required.length > 1) {
+    const strong = selected.filter(row => row.identity || row.evidence.length === best.evidence.length);
+    const partial = selected.filter(row => !row.identity && row.evidence.length < best.evidence.length).slice(0, 3);
+    return [...strong, ...partial].slice(0, resultLimit);
+  }
+  return selected.slice(0, resultLimit);
+}
+
+export function searchCatalogGroups(catalog: Catalog, query: string, options: Options) {
+  return [...new Set(query.split(/[；;\n]+|还想(?:要)?/).map(clause => clause.trim()).filter(Boolean))]
+    .map(clause => ({ query: clause, hits: searchCatalogMatches(catalog, clause, options) }));
 }
 
 export function searchCatalog(catalog: Catalog, query: string, options: Options) {
-  return rank(catalog, query, options, undefined, false, false).map(result => result.item);
+  return searchCatalogMatches(catalog, query, options).map(result => result.item);
 }
 
 export function receipt(item: Package, platform: Platform) {
@@ -149,7 +254,12 @@ export function compareCandidates(items: Package[], platform: Platform) {
   return items.map(item => byId.get(item.id)!);
 }
 
-export function checkIdea(catalog: Catalog, query: string, platform: Platform) {
+export function checkIdea(catalog: Catalog, query: string, platform: Platform, limit = Infinity, editedRequirements?: readonly string[]) {
+  const needle = normalized(query);
+  const overview = !editedRequirements && /^(?:qq(?:\s*群(?:聊)?)?|onebot|napcat)$/i.test(needle);
+  const requirements = editedRequirements ? [...editedRequirements] : overview ? [] : searchIntents.filter(intent => intent.capability && intent.query.test(needle)).map(intent => intent.label as string);
+  if (!editedRequirements && !overview && /待办|todo/i.test(needle)) requirements.push('待办记录');
+  if (!editedRequirements && !overview && /(?:导出|写入|同步|发送).{0,10}(?:飞书|lark)/i.test(needle)) requirements.push('导出到飞书');
   const matched = topics.filter(([, , regex]) => regex.test(query)).map(([topic]) => topic);
   const combined = new Map<string, ReturnType<typeof rank>[number]>();
   for (const topic of matched.length ? matched : ['']) {
@@ -157,13 +267,22 @@ export function checkIdea(catalog: Catalog, query: string, platform: Platform) {
       if ((combined.get(entry.item.id)?.relevance ?? 0) < entry.relevance) combined.set(entry.item.id, entry);
     }
   }
-  const results = [...combined.values()].sort((a, b) => b.relevance - a.relevance || ranked(a.item, b.item));
-  const described = results.some(result => (result.item.tools?.length ?? 0) > 0 && !deprecated(result.item));
+  if (requirements.length) {
+    for (const item of catalog.packages) {
+      if (combined.has(item.id) || !discoveryEvidence(item).some(feature => requirements.includes(feature.label))) continue;
+      combined.set(item.id, { item, hits: [], topic: false, tier: 3, relevance: 0, light: 0 });
+    }
+  }
+  const results = [...combined.values()].map(entry => {
+    const covered = discoveryEvidence(entry.item).filter(feature => requirements.includes(feature.label));
+    return { ...entry, covered, missing: requirements.filter(label => !covered.some(feature => feature.label === label)) };
+  }).sort((a, b) => b.covered.length - a.covered.length || b.relevance - a.relevance || a.item.id.localeCompare(b.item.id));
   return { asOf: catalog.generatedAt, scanned: catalog.packages.length, matched: results.length,
-    indicator: described ? '存在已公开工具声明的相似方案' : results.length ? '有相关条目，公开工具证据有限' : '当前索引未检出，可能存在差异化空白',
+    requirements, overview, uncovered: requirements.filter(label => results.every(row => !row.covered.some(feature => feature.label === label))),
     coverage: catalog.coverage,
-    candidates: results.slice(0, 6).map(({ item, hits }) => ({
-      ...receipt(item, platform), tools: item.tools, matchingTerms: hits, matchingTopics: item.topics.filter(topic => matched.includes(topic)),
+    candidates: results.slice(0, limit).map(({ item, hits, covered, missing }) => ({
+      ...receipt(item, platform), tools: item.tools, matchingTerms: hits, covered, missing,
+      matchingTopics: item.topics.filter(topic => matched.includes(topic)),
     })) };
 }
 

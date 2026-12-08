@@ -11,9 +11,8 @@ export type Package = {
   events: string[] | null;
   fresh: { date: string; reason: string }[];
   signals: { label: string; evidence: string; penalty: number }[];
-  score: { total: number | null; heat: number | null; trust: number | null; health: number; penalty: number;
-    downloadStatus: 'observed' | 'partial' | 'before-release' | 'missing'; window: { start: string; end: string } | null; downloads: number | null; releases: number | null; adjusted: number | null;
-    official: boolean; certified: boolean; up: number; down: number; healthItems: Record<string, number> };
+  score: { downloadStatus: 'observed' | 'partial' | 'before-release' | 'missing'; window: { start: string; end: string } | null; downloads: number | null; releases: number | null; adjusted: number | null;
+    official: boolean; certified: boolean; up: number; down: number };
   metadata?: { author?: string; maintainers?: string[]; license?: string; created?: string; published?: string;
     releaseCount?: number; bytes?: number; fileCount?: number; node?: string; dependencies?: string[]; keywords?: string[];
     comments?: number; screenshots?: string[]; repository?: string };

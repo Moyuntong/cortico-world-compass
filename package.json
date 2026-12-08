@@ -1,6 +1,6 @@
 {
   "name": "cortico-world-compass",
-  "version": "0.1.21",
+  "version": "0.1.25-rc.19",
   "description": "按场景浏览、推荐、对比及查重 Cortico 市场扩展",
   "type": "module",
   "main": "./src/world/index.ts",
@@ -15,17 +15,26 @@
   "files": [
     "src/compass",
     "src/world",
+    "src/webui",
+    "src/web",
+    "assets/icons/phosphor",
+    "ASSETS_LICENSE.md",
+    "CHANGELOG.md",
     "data/enhanced-catalog.json",
     "describe.json",
-    "CHANGELOG.md",
-    "README.md",
-    "docs",
     "data/release-history.json",
     "data/discussions.json",
-    "dist/compass-panel.js",
+    "README.md",
+    "docs",
     "dist/index.html",
     "dist/client.js",
-    "dist/style.css"
+    "dist/style.css",
+    "overlay/main.swift",
+    "overlay/compass-overlay-macos",
+    "overlay/compass-overlay-win32.exe",
+    "overlay/WebView2Loader.dll",
+    "dist/webui-b1394ecbf363.js",
+    "dist/webui-9a5162df63be.css"
   ],
   "cortico": {
     "kind": "world",
@@ -45,15 +54,17 @@
         "description": "Browse, recommend and compare Cortico marketplace extensions."
       }
     },
-    "webUiClient": "dist/compass-panel.js"
+    "webUiClient": "dist/webui-b1394ecbf363.js",
+    "webUiStyle": "dist/webui-9a5162df63be.css"
   },
   "scripts": {
-    "index": "node src/indexer/build.ts",
-    "build": "node src/web/build.ts",
-    "preview": "node src/web/serve.ts",
+    "build:webui": "node scripts/build-webui.mjs",
+    "build": "npm run build:webui",
     "typecheck": "tsc --noEmit",
+    "typecheck:web": "tsc -p tsconfig.web.json --noEmit",
     "test": "node --test tests/*.test.ts",
-    "prepack": "npm run typecheck && npm test && npm run build"
+    "verify": "npm run build:webui && npm run typecheck && npm run typecheck:web && npm test",
+    "prepack": "npm run verify"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
