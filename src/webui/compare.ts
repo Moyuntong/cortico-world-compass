@@ -1,3 +1,4 @@
+import { packageIcon } from './package-icon.ts';
 import type { CompassContext } from './context.ts';
 import type { Disposable } from 'cortico/web/shared/client-panel.ts';
 import { discoveryEvidence } from '../compass/evidence.ts';
@@ -100,16 +101,7 @@ export function openCompareDrawer(
     const iconBox = ctx.ui.h('div', 'un-cmp-matrix-icon');
     const sec = classifyPackage(pkg);
     iconBox.dataset.tone = CATEGORY_META[sec].tone;
-    const fallback = svgIcon(doc, CATEGORY_META[sec].icon, 16);
-    iconBox.append(fallback);
-    if (isSafeHttpsUrl(pkg.sources.icon)) {
-      const img = ctx.ui.h('img', 'un-cmp-ext-img');
-      img.src = pkg.sources.icon;
-      img.alt = '';
-      img.addEventListener('load', () => fallback.remove(), { once: true, signal });
-      img.addEventListener('error', () => img.remove(), { once: true, signal });
-      iconBox.append(img);
-    }
+    packageIcon(ctx, iconBox, pkg);
 
     const nameWrap = ctx.ui.h('div', 'un-cmp-matrix-namewrap');
     const nameBtn = ctx.ui.h('button', 'un-cmp-matrix-name', pkg.name);

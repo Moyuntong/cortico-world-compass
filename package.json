@@ -1,6 +1,6 @@
 {
   "name": "cortico-world-compass",
-  "version": "0.1.26",
+  "version": "0.1.27",
   "description": "用自然语言找 Cortico 扩展，浏览演示、收藏关注、对比与查重",
   "type": "module",
   "main": "./src/world/index.ts",
@@ -24,6 +24,7 @@
     "data/author-picks.json",
     "data/showcase.json",
     "src/indexer/sources.ts",
+    "src/indexer/knowledge.ts",
     "describe.json",
     "data/release-history.json",
     "data/discussions.json",
@@ -35,8 +36,8 @@
     "overlay/main.swift",
     "overlay/compass-overlay-macos",
     "overlay/windows",
-    "dist/webui-dc9edb410bac.js",
-    "dist/webui-c194392208d6.css"
+    "dist/webui-101541bc2e6b.js",
+    "dist/webui-6a1ca6be6b2f.css"
   ],
   "cortico": {
     "kind": "world",
@@ -56,8 +57,8 @@
         "description": "Find Cortico extensions in chat, preview demos, compare, save and follow updates."
       }
     },
-    "webUiClient": "dist/webui-dc9edb410bac.js",
-    "webUiStyle": "dist/webui-c194392208d6.css"
+    "webUiClient": "dist/webui-101541bc2e6b.js",
+    "webUiStyle": "dist/webui-6a1ca6be6b2f.css"
   },
   "scripts": {
     "build:webui": "node scripts/build-webui.mjs",
@@ -71,7 +72,8 @@
     "showcase": "node scripts/showcase.mjs",
     "preview": "node src/web/serve.ts",
     "preview:file": "node src/web/build.ts --portable",
-    "index": "node src/indexer/build.ts"
+    "index": "node src/indexer/build.ts",
+    "index:knowledge": "node src/indexer/rebuild-knowledge.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

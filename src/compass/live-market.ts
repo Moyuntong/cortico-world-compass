@@ -43,7 +43,8 @@ export function mergeLiveMarket(responses: readonly MarketResponse[], enrichment
   const packages = [...hits.values()].map((hit): Package => {
     const old = known.get(hit.name);
     // A declaration from a different version cannot prove a current capability.
-    const verified = old?.version === hit.version ? old : undefined;
+    const verified = old?.version === hit.version &&
+      (hit.summary?.tools===undefined || hit.summary.tools===old.context.tools) ? old : undefined;
     const name = hit.displayName ?? hit.name;
     const description = hit.description;
     const tags = hit.tags ?? [];
@@ -83,7 +84,7 @@ export function mergeLiveMarket(responses: readonly MarketResponse[], enrichment
         toolTokens: hit.summary?.toolTokens ?? verified?.context.toolTokens,
         envPromptTokens: hit.summary?.envPromptTokens ?? verified?.context.envPromptTokens,
       },
-      tools: verified?.tools ?? null, events: verified?.events ?? null,
+      knowledge: verified?.description===description?verified.knowledge:undefined, tools: verified?.tools ?? null, events: verified?.events ?? null,
       fresh,
       score: { downloadStatus: downloads === null ? 'missing' : 'observed',
         window: downloads === null ? null : window, downloads, releases: null, weekly: validCount(hit.downloads?.week) ? hit.downloads.week : null,

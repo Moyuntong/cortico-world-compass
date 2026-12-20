@@ -1,4 +1,5 @@
-import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { compileKnowledge } from './knowledge.ts';
+import { readFile, mkdir, rename, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { checkSnapshotTime, json, market, missing, pool, sourceDates, stale } from './fetch.ts';
 import { indexReleases } from './releases.ts';
@@ -16,11 +17,13 @@ if (!names.length) throw new Error('官方目录为空，保留已有快照');
 const now = Date.parse(sourceDates.get(market + '/catalog.json')!);
 const dir = new URL('../../data/', import.meta.url);
 await checkSnapshotTime(new URL('enhanced-catalog.json', dir), now);
+const old:Catalog|null=await readFile(new URL('enhanced-catalog.json',dir),'utf8').then(JSON.parse).catch(()=>null);
+const prior=new Map(old?.packages.map(p=>[p.id,p.knowledge]));
 const rows = await pool(names, async id => {
   const item = official.packages[id];
   const commentUrl = market + '/' + packagePath(id).replace('packages/', 'comments/');
   const [detail, registry, comments] = await Promise.all([
-    json<Detail>(market + '/' + packagePath(id), body => body.version === item.version),
+    json<Detail>(market + '/' + packagePath(id), body => body.name === id && body.version === item.version),
     json<Registry>('https://registry.npmjs.org/' + encodeURIComponent(id), body => !!body.versions?.[item.version]),
     (item.discussion?.comments ?? 0) > 0 ? json<Comments>(commentUrl, body => body.discussion === item.discussion?.url && body.comments?.length === item.discussion.comments) : null,
   ]);
@@ -28,7 +31,9 @@ const rows = await pool(names, async id => {
   const publisher = current?._npmUser?.name ?? item.publisher;
   const blocked = Object.keys(index.blocked?.publishers ?? {});
   if (publisher ? blocked.includes(publisher) : blocked.some(name => item.maintainers?.includes(name))) return null;
-  return { item: enhance(id, item, index, official.sticky?.[id] ?? [], detail, registry, now, comments),
+  const enriched=enhance(id,item,index,official.sticky?.[id]??[],detail,registry,now,comments);
+  enriched.knowledge=compileKnowledge(enriched,detail,registry,prior.get(id));
+  return { item: enriched,
     history: !!registry?.time, releases: indexReleases(registry, item.kind),
     discussion: comments?.schema === 1 && comments.discussion === item.discussion?.url && Array.isArray(comments.comments)
       ? { fetchedAt: sourceDates.get(commentUrl), comments: comments.comments } : null };

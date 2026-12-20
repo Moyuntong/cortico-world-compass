@@ -1,3 +1,4 @@
+import { packageIcon } from './package-icon.ts';
 import { exhibits, type Showcase } from '../compass/showcase.ts';
 import { showcaseCopy } from './showcase-copy.ts';
 import { openPhotos, pictureSrc, videoAction } from './showcase-media.ts';
@@ -77,16 +78,7 @@ export function openExtensionDrawer(
   const iconBox = ctx.ui.h('div', 'un-cmp-drawer-icon');
   iconBox.dataset.tone = secMeta.tone;
   iconBox.setAttribute('aria-hidden', 'true');
-  const fallbackIcon = svgIcon(doc, secMeta.icon, 24);
-  iconBox.append(fallbackIcon);
-  if (isSafeHttpsUrl(item.sources.icon)) {
-    const img = ctx.ui.h('img', 'un-cmp-ext-img');
-    img.src = item.sources.icon;
-    img.alt = '';
-    img.addEventListener('load', () => fallbackIcon.remove(), { once: true, signal });
-    img.addEventListener('error', () => img.remove(), { once: true, signal });
-    iconBox.append(img);
-  }
+  packageIcon(ctx, iconBox, item);
 
   const ident = ctx.ui.h('div', 'un-cmp-drawer-ident');
   const idRow = ctx.ui.h('div', 'un-cmp-drawer-idrow');
@@ -221,6 +213,23 @@ export function openExtensionDrawer(
     wrap.append(ctx.ui.h('p', 'un-cmp-muted', isZh
       ? '官方估算 · 工具定义 ' + toolTokens + ' + 环境提示词 ' + envPromptTokens + ' ≈ ' + (toolTokens + envPromptTokens) + ' tokens。实际用量由宿主和模型决定。'
       : 'Estimated · Tools ' + toolTokens + ' + environment prompt ' + envPromptTokens + ' ≈ ' + (toolTokens + envPromptTokens) + ' tokens. Actual use varies.'));
+  }
+
+  const k=rawPkg?.knowledge;
+  if(k && k.version===item.version){
+    const details=ctx.ui.h('details','un-cmp-desc');
+    details.append(ctx.ui.h('summary','',isZh?'能力依据与使用前提':'Capabilities and prerequisites'));
+    const note=(text:string)=>details.append(ctx.ui.h('p','un-cmp-muted',text));
+    if(rawPkg?.sync && !rawPkg.sync.detail)note(isZh?'当前版本详情暂未核实，指南针会自动重试。':'Version details pending. Compass will retry automatically.');
+    if(rawPkg?.sync && !rawPkg.sync.docs)note(isZh?'尚未核对到同版 README，已保留其他可用资料。':'No matching README yet. Other verified sources are retained.');
+    if(!k.actions.length && k.overview)note((isZh?'市场简介 · ':'Listing · ')+k.overview);
+    if(k.state==='declared' && !k.actions.length)note(isZh?'工具声明较长，请查阅完整说明。':'See full tool declarations.');
+    if(k.state!=='declared')note(k.state==='empty'?(isZh?'该版没有声明工具，仍可能通过事件或界面工作。':'No declared tools. Events or UI may still apply.'):(isZh?'工具声明尚未取得。':'Tool declarations unavailable.'));
+    for(const a of k.actions)note(a.tool+' · '+a.text);
+    if(rawPkg?.events?.length)note((isZh?'声明事件 · ':'Events · ')+rawPkg.events.slice(0,5).join(' / '));
+    for(const hint of k.hints)note((isZh?'README 线索，版本待核实':'Unverified README hint')+' L'+hint.line+' · '+hint.text);
+    note(isZh?'作者声明不能证明当前已启用或能自动联动。':'Declarations do not verify activation or interoperability.');
+    wrap.append(details);
   }
 
   // Author & Community one-line bar

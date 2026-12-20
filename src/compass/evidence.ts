@@ -128,7 +128,7 @@ const featureRules: Rule[] = [
   ['通用动作调度', /通用 (?:action|dispatcher)|\bonebot_call\b|\bsnowluma_call\b/i],
 ];
 
-export function comparisonEvidence(item: Package) {
+export function comparisonEvidence(item: Pick<Package, 'description' | 'tools'>) {
   const tools = item.tools?.map(tool => tool.name) ?? null;
   const description = withoutSupportContacts(item.description);
   const text = [description, ...(tools ?? [])].join(' ');

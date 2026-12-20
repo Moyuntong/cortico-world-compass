@@ -1,3 +1,8 @@
+import { fileURLToPath } from 'node:url';
+import { syncKnowledge } from './knowledge-sync.ts';
+import { candidateVersions } from './installed.ts';
+import type { LocalVersion } from '../compass/completion.ts';
+import { catalogStore } from './catalog-store.ts';
 import { createMarketCache } from '../compass/official.ts';
 import { editLibrary, followedUpdates, readLibrary, type Library } from '../compass/library.ts';
 import { readRegistryRanking, type RegistryRanking } from './registry-ranking.ts';
@@ -11,27 +16,53 @@ import type { Language } from 'cortico/core/language.ts';
 import type { WorldDefinition } from 'cortico/world.ts';
 import type { ToolDef } from 'cortico/core/types.ts';
 import type { WebUiBadge } from 'cortico/web/shared/webui-protocol.ts';
+import { conversations } from '../compass/continuation.ts';
 import { chatReceipt } from '../compass/chat.ts';
 import { detectPlatform } from '../compass/search.ts';
 import { platforms, type Catalog, type Platform } from '../compass/types.ts';
 import { resolveLang } from '../web/strings.ts';
 
 const declarations = [
-  { name: 'compass_recommend', description: '主人想找、接入或推荐 Coo 扩展时用。query 保留原话和限制。复杂口语、别称可用 needs 补充常用名，按独立需求分项，保留功能组合。分项告诉主人扩展名、用途、在市场搜的完整包名。无需开界面。', summary: { zh: '按自然语言需求并列比较候选。', en: 'Find extensions for a list of needs.' } },
+  { name: 'compass_recommend', description: '点名加需求用此工具。单一任务通常只需 query 和 gap，多个独立目标才用 needs。必要条件用 must，保留否定。只查不装。', summary: { zh: '查找当前工具缺失的能力或按需求找扩展。', en: 'Find extensions for a list of needs.' } },
   { name: 'compass_compare', description: '按包名、扩展名或同类名称对比，最多 6 项。', summary: { zh: '比较同类扩展。', en: 'Compare extensions in the same group.' } },
-  { name: 'compass_check_idea', description: '查找与开发想法相似的市场条目，最多 5 项和各 4 个工具名。', summary: { zh: '检索扩展创意的现有方案。', en: 'Find existing extensions and their declared tools.' } },
+  { name: 'compass_check_idea', description: '开发者助手：当用户用自然语言说“想做一个某功能的扩展/市场上有类似的吗”时调用。查市场同类（最多 5 项）与未覆盖空白；仅当用户主动提供包名/简介/工具草稿时才传 proposedId/proposedDescription/proposedTools 做体检。', summary: { zh: '调研扩展创意的现有方案、空白点与可选声明体检。', en: 'Research existing extensions, gaps, and optional draft audit.' } },
 ].map(spec => ({
   ...spec, tags: ['read'] as const,
   parameters: {
     type: 'object' as const,
     properties: {
-      query: { type: 'string' as const, description: '1–1000 字。例：我想接入微信和 QQ' },
+      query: { type: 'string' as const, description: spec.name==='compass_recommend'?'首次逐字保留用户脱敏原句和开头的扩展指南针，概括只能放goal。续查填新答复。':'1–1000 字' },
       ...(spec.name === 'compass_recommend' ? {
+        resume:{type:'string' as const,description:'仅同一任务续查传上轮返回的resume，取消时也带回。不跨任务使用。'},
+        revised:{type:'string' as const,description:'仅用户明确撤回或更换要求时和 resume 同传。重述改后完整任务，保留仍有效条件，must 只列当前硬条件。普通补充不要填。'},
+        goal:{type:'string' as const,description:'概括目标动作和对象，不能省略限制'},
+        must:{type:'array' as const,items:{type:'string' as const},description:'去掉就不可接受的条件，保留否定'},
+        background:{type:'array' as const,items:{type:'string' as const},description:'不影响选型的背景'},
+        uncertain:{type:'string' as const,description:'会改变选择但不确定是否必要的一处原文'},
+        purpose: {type:'string' as const,description:'用户选定的用途，按上轮选项原文回传'},
+        route: {type:'string' as const,description:'用户选定的操作方式或配置条件，按上轮选项原文回传'},
+        direct: {type:'boolean' as const,description:'用户不确定或希望直接看建议时停止追问'},
+        ready: {type:'array' as const,items:{type:'string' as const},description:'混合任务里有本轮证据已能做的步骤，沿用 needs 中的原词。不要传聊天记录。'},
+        blocked: {type:'array' as const,items:{type:'string' as const},description:'混合任务里已知只缺连接、配置或权限的步骤，沿用 needs 原词，不传凭据。'},
+        gap: { type: 'boolean' as const, description: '只核对缺失能力，优先给出工具声明及未确认项' },
         needs: { type: 'array' as const, items: { type: 'string' as const }, description: '可选，最多 8 项，每项 1–96 字。如 ["微信","QQ"]。保留群聊等具体要求，勿猜包名。' },
+      } : {}),
+      ...(spec.name === 'compass_check_idea' ? {
+        proposedId: { type: 'string' as const, description: '可选：拟用 npm 包名，检查冲突与命名规范' },
+        proposedDescription: { type: 'string' as const, description: '可选：拟写作者简介，检查是否命中过滤词及有效词元数' },
+        proposedTools: {
+          type: 'array' as const,
+          description: '可选：拟声明的工具列表（name 与 description），检查规范与可索引性',
+          items: {
+            type: 'object' as const,
+            properties: { name: { type: 'string' as const }, description: { type: 'string' as const } },
+            required: ['name'],
+          },
+        },
       } : {}),
       compatibleOnly: { type: 'boolean' as const, description: '推荐和对比时仅展示宿主系统兼容项，默认开启' },
     },
-    required: ['query'],
+    required: spec.name === 'compass_recommend' ? ['query','gap'] : ['query'],
   },
 }));
 
@@ -80,7 +111,7 @@ const updateEvent = {
 
 const openDeclaration = {
   name: 'compass_open_overlay',
-  description: '「打开扩展指南针」「打开推荐扩展」「打开扩展指南针桌面箱庭」均指打开桌面箱庭。应操作者的请求，在运行 Cortico 的电脑打开扩展指南针桌面箱庭。有对应原生组件时使用桌面浮窗。Windows 也可通过 Edge 应用窗口或默认浏览器打开。',
+  description: '只有明确要求打开面板才用。点名加需求请用 compass_recommend。「打开扩展指南针」「打开推荐扩展」「打开扩展指南针桌面箱庭」均指打开桌面箱庭。应操作者的请求，在运行 Cortico 的电脑打开扩展指南针桌面箱庭。有对应原生组件时使用桌面浮窗。Windows 也可通过 Edge 应用窗口或默认浏览器打开。',
   summary: { zh: '打开扩展指南针桌面箱庭。', en: 'Open the Extension Compass desktop overlay.' },
   tags: ['act'] as const,
   parameters: { type: 'object' as const, properties: {} },
@@ -147,19 +178,34 @@ const definition: WorldDefinition<Library & { enabled: boolean; notifyUpdates: b
       }
       return next;
     };
+    const sessions=conversations();
+    let versions:(()=>LocalVersion)|undefined;
     let catalog: Catalog | undefined;
     let market: ReturnType<typeof createMarketCache> | undefined;
     let lifecycle: AbortController | undefined;
     const platform = detectPlatform(process.platform);
     const tools: ToolDef[] = declarations.map(({ summary: _summary, ...tool }) => ({
       ...tool,
-      handler: async args => {
-        if (typeof args.query !== 'string' || !args.query.trim() || args.query.length > 1000) {
+      handler: async (args,call) => {
+        const rawQuery = typeof args.query === 'string' ? args.query.trim() : '';
+        const fallbackQuery = tool.name === 'compass_recommend' && !rawQuery && typeof args.resume === 'string'
+          ? (typeof args.revised === 'string' && args.revised.trim())
+            || (typeof args.purpose === 'string' && args.purpose.trim())
+            || (typeof args.route === 'string' && args.route.trim())
+            || ''
+          : '';
+        const queryText = rawQuery || fallbackQuery;
+        if (!queryText || queryText.length > 1000) {
           return { text: 'query 需要 1–1000 个字符。', failed: true };
         }
         if (!catalog) return { text: '增强索引尚未加载。', failed: true };
-        return { text: chatReceipt(market?.get() ?? catalog, tool.name, args.query.trim(), platform, args.compatibleOnly !== false,
-          Array.isArray(args.needs) ? args.needs : undefined) };
+        if (tool.name === 'compass_recommend') return {text:sessions.run(()=>market?.get() ?? catalog!,queryText,platform,{...args,sessionRole:call?.role??"",local:versions?.()},catalog.generatedAt)};
+        return { text: chatReceipt(market?.get() ?? catalog, tool.name, queryText, platform, args.compatibleOnly !== false,
+          Array.isArray(args.needs) ? args.needs : undefined, args.gap === true, false, {}, {
+            proposedId: typeof args.proposedId === 'string' ? args.proposedId : undefined,
+            proposedDescription: typeof args.proposedDescription === 'string' ? args.proposedDescription : undefined,
+            proposedTools: Array.isArray(args.proposedTools) ? args.proposedTools : undefined,
+          }) };
       },
     }));
     const { summary: _summary, ...openTool } = openDeclaration;
@@ -170,7 +216,7 @@ const definition: WorldDefinition<Library & { enabled: boolean; notifyUpdates: b
     });
     return {
       id: 'compass',
-      envPromptVars: () => null,
+      envPromptVars: () => ({}),
       tools: () => tools,
       onRunPhase(phase) {
         const current = host;
@@ -189,6 +235,13 @@ const definition: WorldDefinition<Library & { enabled: boolean; notifyUpdates: b
         ];
         return {
           badges,
+          promptDocs: [{
+            key: 'worlds.compass.envPrompt',
+            title: language === 'en' ? 'When to consult Compass' : '何时查询指南针',
+            description: language === 'en' ? 'Look up extensions on explicit request.' : '仅在用户点名指南针或明确请求寻找扩展时查询。',
+            path: fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url)),
+            role: 'envPrompt',
+          }],
           panels: [{
             id: 'compass',
             title: copy.panelTitle,
@@ -198,6 +251,10 @@ const definition: WorldDefinition<Library & { enabled: boolean; notifyUpdates: b
           invoke: async (panel, method, args) => {
             if (panel !== 'compass') throw new Error('未知面板');
             if (method === 'platform') return platform;
+            if (method === 'market-view') {
+              if (market) return market.view(args[0],args[1]);
+              return {catalog:catalog ?? await readCatalog(),fresh:false};
+            }
             if (method === 'library') return library();
             if (method === 'change-library') return changeLibrary(args[0]);
             if (method === 'notify-updates') return settings();
@@ -247,11 +304,19 @@ const definition: WorldDefinition<Library & { enabled: boolean; notifyUpdates: b
         cursor = current.store.latestCursor();
         if (!ctx.dataDir || !ctx.repoRoot) return;
         lifecycle = new AbortController();
-        market = createMarketCache(catalog, lifecycle.signal);
-        void market.refresh();
-        const { ExtensionManager, extensionsDir } = await import("cortico/extensions.ts");
+        const store = catalogStore(ctx.dataDir,catalog);
+        const signal = lifecycle.signal;
+        const initial = await store.read();
+        if (signal.aborted) return;
+        market = createMarketCache(catalog,signal,fetch,Date.now,{initial,sync:syncKnowledge,save:value=>store.write(value,signal)});
+        void market.tick();
+        const timer=setInterval(()=>void market?.tick(), 5*60_000);
+        timer.unref();
+        signal.addEventListener('abort',()=>clearInterval(timer),{once:true});
+        const { ExtensionManager, extensionsDir, readInstalled } = await import("cortico/extensions.ts");
 
         const dir = extensionsDir(ctx.repoRoot);
+        versions=()=>candidateVersions(dir,()=>readInstalled(dir).map(entry=>entry.name));
         watcher = startUpdateWatcher({
           path: join(ctx.dataDir, 'notified-updates.json'),
           enabled: () => settings().enabled || (library().notifyFollowed && library().following.length > 0),
@@ -289,7 +354,9 @@ const definition: WorldDefinition<Library & { enabled: boolean; notifyUpdates: b
         });
       },
       async stop() {
+        sessions.clear();
         lifecycle?.abort();
+        versions=undefined;
         market = undefined;
         host = undefined;
         lastLocalOpen = undefined;

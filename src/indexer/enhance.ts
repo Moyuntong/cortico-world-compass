@@ -19,7 +19,7 @@ export function enhance(id: string, item: Listed, index: Index, sticky: string[]
   registry: Registry | null, now: number, feedback?: Comments | null): Package {
   const override = index.overrides?.[id];
   const version = registry?.versions?.[item.version];
-  const describe = detail?.version === item.version ? detail.describe : undefined;
+  const describe = detail?.name === id && detail.version === item.version ? detail.describe : undefined;
   const tags = [...new Set([
     ...(item.declaredTags ?? []).filter(tag => index.tags[tag] && index.tags[tag].style !== 'official'),
     ...(item.keywords ?? []).filter(tag => index.tags[tag] && !index.tags[tag].style),

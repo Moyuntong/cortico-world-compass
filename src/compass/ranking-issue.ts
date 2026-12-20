@@ -15,7 +15,7 @@ function assemble(catalog: Catalog, board: RankingId, now: number,
   primary: DownloadCounts, alternative: DownloadCounts | undefined, preview: boolean, force = false) {
   const month = board === 'hot';
   const date = (time: number) => new Date(time).toISOString().slice(0, 10);
-  const snapshot = catalog.source === 'snapshot' || catalog.source === 'official';
+  const snapshot = catalog.source !== 'host';
   const sameDay = catalog.generatedAt.slice(0, 10) === date(now);
   const rows = catalog.packages.filter(pkg => month || isRisingCandidate(pkg, catalog));
   const metric = (pkg: Package) => {
@@ -24,8 +24,8 @@ function assemble(catalog: Catalog, board: RankingId, now: number,
   };
   // The official catalog has no UTC bounds. Never combine it with a point or rolling feed.
   const feeds = [
-    { source: 'downloads' as const, get: (pkg: Package) => observed(primary, pkg.id) ?? (!snapshot && !force ? metric(pkg) : null) },
-    ...(snapshot && !force ? [{ source: 'catalog' as const, get: metric }] : []),
+    { source: 'downloads' as const, get: (pkg: Package) => observed(primary, pkg.id) },
+    ...(!force ? [{ source: 'catalog' as const, get: metric }] : []),
     { source: 'registry' as const, get: (pkg: Package) => observed(alternative, pkg.id) },
   ];
   const best = feeds.map(feed => ({ ...feed, coverage: rows.filter(pkg => feed.get(pkg) !== null).length }))
@@ -51,4 +51,20 @@ export function prepareRankingIssue(catalog: Catalog, board: RankingId, now: num
   primary: DownloadCounts, alternative?: DownloadCounts, force = false): RankingIssue | null {
   const { issue, complete } = assemble(catalog, board, now, primary, alternative, false, force);
   return complete ? issue : null;
+}
+
+// An interrupted first load must not suppress a new panel's first attempt.
+export function rankingDue(now: number, attempt?: number, issue?: RankingIssue) {
+  if (attempt && now >= attempt && now - attempt < RANKING_RETRY_MS) return false;
+  return !issue || new Date(issue.publishedAt).toISOString().slice(0,10)!==new Date(now).toISOString().slice(0,10) || issue.publishedAt > now || now - issue.publishedAt >= RANKING_INTERVAL_MS;
+}
+
+// Manual and scheduled refreshes use identical sources and must never mix generations.
+export function checkedRanking(catalog:Catalog,board:RankingId,now:number,points:DownloadCounts,rolling?:DownloadCounts) {
+  return prepareRankingIssue(catalog,board,now,points,rolling,true);
+}
+
+export function previewOrder(id: RankingId) {
+  const metric = (item: Package) => (id === 'hot' ? item.score.downloads : item.score.weekly) ?? -1;
+  return (a: Package, b: Package) => metric(b) - metric(a) || a.id.localeCompare(b.id);
 }

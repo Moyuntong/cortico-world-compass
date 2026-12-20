@@ -38,12 +38,16 @@ const domains: readonly PurposeDomain[] = [
     sections: ['infra'], capabilities: ['模型供应商', '上下文管理', '运行诊断'] },
 ];
 
+const purposeCache=new WeakMap<Package,Set<string>>();
 export function purposeFacts(pkg: Package): Set<string> {
+  const cached=purposeCache.get(pkg);
+  if(cached)return cached;
   const facts = new Set([
     ...discoveryEvidence(pkg).map(feature => feature.label),
     ...comparisonEvidence(pkg).features.map(feature => feature.label),
   ]);
   if (pkg.kind === 'provider') facts.add('模型供应商');
+  purposeCache.set(pkg,facts);
   return facts;
 }
 
