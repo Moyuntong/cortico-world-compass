@@ -181,8 +181,8 @@ const EXTRA: Record<Lang, Omit<PanelStrings, keyof Strings>> = {
 
     ideaPlaceholder: '描述你想做的扩展构想（如「自动总结 QQ 群聊」「本地天气提醒」「Steam 游戏陪伴」）…',
     ideaSubmit: '扫描重合',
-    ideaIntroTitle: '开发前先扫一眼生态覆盖',
-    ideaIntroDesc: '输入你的功能想法，直接比对当前市场已公开的相似扩展与其工具声明，快速找到差异化空白。',
+    ideaIntroTitle: '准备开发扩展？先看看哪些功能已经有人做了',
+    ideaIntroDesc: '探索帮你选扩展。这里给开发者用，逐项比对已有工具和公开声明，找出还需核实的功能。未找到声明也可能是资料不全。',
     ideaExamples: ['提醒喝水与课表日程', '一起听网易云并看歌词', 'QQ 群消息整理摘要', '查天气与出行建议'],
     ideaScannedMeta: (scanned, matched) => `已扫描 ${scanned} 个索引扩展 · 命中 ${matched} 个相关项`,
     ideaToolsPreview: (n) => `已公开 ${n} 个工具`,

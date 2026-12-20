@@ -13,7 +13,8 @@ function document(item: Package) {
   const keywords = item.metadata?.keywords ?? [];
   const metadata = normalized([...item.tags, ...keywords, item.metadata?.author ?? '', ...(item.metadata?.maintainers ?? [])].join(' '));
   const body = normalized([withoutSupportContacts(item.description), ...(item.tools ?? []).map(t => t.name + ' ' + t.description),
-    ...(item.events ?? [])].join(' '));
+    ...(item.events ?? []), ...(item.knowledge?.version===item.version?
+      [...item.knowledge.actions.map(a=>a.text),...(item.knowledge.contracts?.flatMap(c=>c.summaries??[])??[])]:[])].join(' '));
   return { item, names, metadata, body };
 }
 const documents = new WeakMap<Package, ReturnType<typeof document>>();

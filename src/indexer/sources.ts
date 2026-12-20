@@ -15,13 +15,14 @@ export type Listed = {
   changelog?: { versions: string[]; url?: string }; links?: { repository?: string };
 };
 export type OfficialCatalog = { schema: number; packages: Record<string, Listed>; sticky?: Record<string, string[]> };
-export type Detail = { version: string; describe?: {
-  tools?: { name: string; description: string; summary?: LocalText }[];
-  events?: { type: string }[];
+export type Detail = { name?:string; version: string; describe?: {
+  tools?: { name: string; description: string; summary?: LocalText; parameters?:unknown; tags?:unknown }[];
+  events?: { type: string; description?:LocalText }[];
   prompts?: { role?: string; text?: LocalText; content?: LocalText; envPrompt?: LocalText; prefix?: LocalText }[]
     | Record<string, LocalText>;
 } };
 export type Registry = {
+  name?:string; readme?:string; 'dist-tags'?:{latest?:string};
   time?: Record<string, string>; versions?: Record<string, { deprecated?: string; engines?: Record<string, string>;
     os?: string[]; dist?: { tarball?: string; unpackedSize?: number; fileCount?: number }; dependencies?: Record<string, string>; _npmUser?: { name?: string }; cortico?: { api?: number } }>;
   repository?: { url?: string };

@@ -1,5 +1,5 @@
 import { mergeLiveMarket, npmArchiveFor, type MarketResponse } from './live-market.ts';
-import type { Catalog } from './types.ts';
+import type { Catalog, Package } from './types.ts';
 import type { Index, OfficialCatalog } from '../indexer/sources.ts';
 
 export const MARKET = 'https://raw.githubusercontent.com/Pal-AI-Lab/cortico-extensions/main';
@@ -67,18 +67,66 @@ export async function readOfficialCatalog(base: Catalog, signal: AbortSignal, fe
 
 // Stale-while-revalidate keeps tool latency independent of upstream availability.
 // Concurrent lookups and the update watcher share one fetch. Retry failures after five minutes.
-export function createMarketCache(base: Catalog, signal: AbortSignal, fetcher = fetch, clock = Date.now) {
-  let current = base;
+export function createMarketCache(base: Catalog, signal: AbortSignal, fetcher = fetch, clock = Date.now,
+  store?: { initial:Catalog; save:(catalog:Catalog)=>Promise<void>;
+    sync?:(catalog:Catalog,signal:AbortSignal,publish:(batch:Package[])=>Promise<void>)=>Promise<void> }) {
+  let current = store?.initial ?? base;
   let next = 0;
   let lastReadOk = false;
   let pending: Promise<Catalog> | undefined;
+  let writing=Promise.resolve();
+  function save(value:Catalog){
+    writing=writing.then(()=>store?.save(value)).catch(()=>{});
+    return writing;
+  }
+  let worker:AbortController|undefined;
+  let serial=0;
+  function supplement(){
+    if(!store?.sync || worker || signal.aborted || current.source!=='official')return;
+    const job=worker=new AbortController();
+    const stop=AbortSignal.any([signal,job.signal]);
+    void store.sync(current,stop,async batch=>{
+      if(stop.aborted)return;
+      const byId=new Map(batch.map(p=>[p.id,p]));
+      const packages=current.packages.map(p=>{
+        const updated=byId.get(p.id);
+        return updated?.version===p.version?updated:p;
+      });
+      const details=packages.filter(p=>p.tools!==null).length;
+      current={...current,packages,revision:current.generatedAt+'#'+(++serial),
+        coverage:{...current.coverage,details,missing:packages.length-details}};
+      await save(current);
+    }).catch(()=>{}).finally(()=>{if(worker===job)worker=undefined});
+  }
   function refresh(force = false): Promise<Catalog> {
     if (pending) return pending;
     if (signal.aborted || (!force && clock() < next)) return Promise.resolve(current);
     pending = readOfficialCatalog(base, AbortSignal.any([signal, AbortSignal.timeout(10_000)]), fetcher, new Date(clock()))
-      .then(catalog => {
+      .then(async catalog => {
         lastReadOk = !signal.aborted;
-        if (lastReadOk) current = catalog;
+        if (lastReadOk) {
+          worker?.abort();
+          worker=undefined;
+          // Carry only runtime facts for an unchanged identity. Ranking, removal and
+          // other market fields always come from this fresh catalog.
+          const previous=new Map(current.packages.map(p=>[p.id,p]));
+          for(const p of catalog.packages){
+            const old=previous.get(p.id);
+            if(!old?.sync || old.version!==p.version || old.description!==p.description ||
+              (p.context.tools!==null && p.context.tools!==old.context.tools))continue;
+            p.tools=old.tools;
+            p.events=old.events;
+            p.context.tools=old.context.tools;
+            p.knowledge=old.knowledge;
+            p.sync=old.sync;
+          }
+          const n=catalog.packages.filter(p=>p.tools!==null).length;
+          catalog.coverage.details=n;
+          catalog.coverage.missing=catalog.packages.length-n;
+          current = catalog;
+          await save(current);
+          supplement();
+        }
         next = clock() + 6 * 3_600_000;
         return current;
       }, () => {
@@ -90,6 +138,11 @@ export function createMarketCache(base: Catalog, signal: AbortSignal, fetcher = 
   }
   return {
     refresh,
+    async tick(){ await refresh(); supplement(); },
+    async view(mode:unknown, known?:unknown) {
+      if (mode!=='peek') await refresh(mode==='force');
+      return { catalog:known===(current.revision??current.generatedAt) ? null : current, fresh:lastReadOk, asOf:current.generatedAt };
+    },
     get() { void refresh(); return current; },
     async forUpdates() {
       const catalog = await refresh(true);

@@ -461,7 +461,9 @@ test('a ranking issue requires complete coverage from one source and keeps zero 
     installed: false, dependents: 0, downloads: name === 'a' ? { month: 10 } : {} }));
   const live = mergeLiveMarket([{ hits }], null, now);
   assert.equal(prepareRankingIssue(live, 'hot', +now, {}, { b: 8 }), null);
-  const primary = prepareRankingIssue(live, 'hot', +now, { b: 0 });
+  // A previously fetched host count and a new point must not form a complete issue.
+  assert.equal(prepareRankingIssue(live,'hot',+now,{ b:0 }),null);
+  const primary = prepareRankingIssue(live, 'hot', +now, { a:10, b: 0 });
   assert.equal(primary?.source, 'downloads');
   assert.deepEqual(primary?.catalog.packages.map(pkg => pkg.score.downloads), [10, 0]);
   const fallback = prepareRankingIssue(live, 'hot', +now, {}, { a: 11, b: 8 });

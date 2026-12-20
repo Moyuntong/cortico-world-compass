@@ -142,6 +142,10 @@ function parse(index: Index, input: string) {
   return { parts, denied };
 }
 
+export function excludedTerms(catalog: Catalog, query: string) {
+  return parse(catalogIndex(catalog),query).denied.filter(term=>term.length>=2);
+}
+
 export function planNeeds(catalog: Catalog, query: string, interpreted?: readonly string[]) {
   const index = catalogIndex(catalog);
   const { parts, denied } = parse(index, query);

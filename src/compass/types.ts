@@ -1,7 +1,25 @@
 import type { Section } from './topics.ts';
 export type Platform = 'darwin' | 'win32' | 'linux' | 'unknown';
 export const platforms = { darwin: 'macOS', win32: 'Windows', linux: 'Linux', unknown: '未识别' };
+export type DeclaredInput = {name:string; required:boolean|null; type?:string};
+export type ToolContract = {
+  tool:string; inputs?:DeclaredInput[]; truncated?:boolean; effects?:string[];
+  summaries?:string[];
+};
+export type Knowledge = {
+  schema?:2;
+  detailRead?:boolean; docsRead?:boolean;
+  contracts?:ToolContract[];
+  notifications?:{event:string;text:string}[];
+  limitations?:{source:string;text:string}[];
+
+  fingerprint:string; version:string; state:'unknown'|'empty'|'declared'; overview?:string;
+  actions:{tool:string;source:'summary'|'tool';text:string}[];
+  hints:{kind:'claim'|'condition';line:number;text:string}[];
+};
 export type Package = {
+  sync?:{detail:boolean;docs:boolean;failures:number;retryAt:number};
+  knowledge?:Knowledge;
   id: string; name: string; description: string; descriptionLanguage?: string; version: string; kind: string;
   section: Section; group: string | null; topics: string[]; tags: string[]; os: string[];
   implicitWinOnly: boolean; osEvidence: string | null;
@@ -19,6 +37,7 @@ export type Package = {
   sources: { market: string; npm: string; archive?: string; discussion?: string; changelog?: string; icon?: string };
 };
 export type Catalog = {
+  revision?:string;
   schema: 1; source?: 'snapshot' | 'official' | 'host'; generatedAt: string; officialNewDays: number | null; universe: number;
   coverage: { details: number; histories: number; downloads: number; stale: number; missing: number };
   packages: Package[];

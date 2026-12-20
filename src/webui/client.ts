@@ -1,3 +1,6 @@
+import { assemble, mission, budget, taskGroups } from '../compass/mission.ts';
+import { packageIcon } from './package-icon.ts';
+import { missionView } from './mission.ts';
 import { createDiscover } from './showcase.ts';
 import { createLibraryUI } from './library.ts';
 import { libraryShelves } from '../compass/library.ts';
@@ -5,13 +8,13 @@ import { curated, lightest, authorPicks } from '../compass/collections.ts';
 import { planNeeds, searchRestrictions, wantsLight } from '../compass/intent.ts';
 import { readOfficialCatalog } from '../compass/official.ts';
 import type { CompassContext } from './context.ts';
-import { prepareRankingIssue, prepareRankingPreview, RANKING_RETRY_MS, RANKING_INTERVAL_MS, type RankingIssue } from '../compass/ranking-issue.ts';
+import { checkedRanking, previewOrder, rankingDue, prepareRankingIssue, prepareRankingPreview, type RankingIssue } from '../compass/ranking-issue.ts';
 import type { RegistryRanking } from '../world/registry-ranking.ts';
 import type { DownloadWindow, RankingDownloadResult } from '../world/ranking-downloads.ts';
 import { memoryCandidateNote, memoryWarning } from './memory-warning.ts';
 import { isMemoryExtension } from '../compass/memory.ts';
 import { renderIdeaResults } from './idea.ts';
-import { mergeLiveMarket, retainRankingCounts, type MarketResponse } from '../compass/live-market.ts';
+
 import type { Disposable, WebUiClientBundle } from 'cortico/web/shared/client-panel.ts';
 import { discoveryEvidence, qqPurposeGroups } from '../compass/evidence.ts';
 import { findByPurpose } from '../compass/guide.ts';
@@ -114,11 +117,11 @@ export function mountCompass(ctx: CompassContext): void {
   const isZh = s.lang === 'zh' || s.lang === 'zh-Hant';
 
   // --- State (persisted via host ctx.memo) ---
-  const savedMarketKey = `complete-market-v2:${s.lang}`;
-  let catalog = ctx.memo.get<Catalog | null>(savedMarketKey, null);
-  let pkgById = new Map(catalog?.packages.map(pkg => [pkg.id, pkg]));
-  const issues = ctx.memo.get<Partial<Record<RankingId, RankingIssue>>>(`ranking-issues-v2:${s.lang}`, {});
-  const attempts = ctx.memo.get<Partial<Record<RankingId, number>>>(`ranking-attempts-v2:${s.lang}`, {});
+
+  let catalog:Catalog|null = null;
+  let pkgById = new Map<string,Package>();
+  const issues = ctx.memo.get<Partial<Record<RankingId, RankingIssue>>>(`ranking-issues-v3:${s.lang}`, {});
+  const attempts: Partial<Record<RankingId, number>> = {};
   const refreshingIssues = new Set<RankingId>();
   const rankingPreviews: Partial<Record<RankingId, RankingIssue>> = {};
   let hostPlatform: Platform = detectPlatform(navigator.userAgent);
@@ -141,6 +144,8 @@ export function mountCompass(ctx: CompassContext): void {
   let activeCategory: CategoryKey = 'all';
   let activeSceneId = '';
   let submittedQuery = '';
+  const picks = new Map<string,string>();
+  const installed = new Map<string,string>();
   let submittedIdea = '';
   let editedIdeaRequirements: string[] | undefined;
   let selectedAuthor = '';
@@ -228,6 +233,7 @@ export function mountCompass(ctx: CompassContext): void {
           libraryQuery = '';
           void books.load();
         }
+        if (activeTab === 'rankings') void refreshRankings();
         selectedAuthor = '';
         returnFromAuthor = null;
         currentPageIdx = 0;
@@ -331,7 +337,7 @@ export function mountCompass(ctx: CompassContext): void {
   }, { signal });
   deckEnv.append(platformSelect, compatCheck.el, officialFilter, layoutSwitch);
   const refreshMarket = ctx.ui.button(isZh ? '刷新市场' : 'Refresh market', {
-    size: 'sm', onClick: () => { void loadInitial().then(() => refreshRankings()); },
+    size: 'sm', onClick: () => { void loadInitial(true).then(() => refreshRankings()); },
   });
   if (ctx.standalone !== 'file') deckEnv.append(refreshMarket);
   deckTop.append(deckBrand, deckEnv);
@@ -381,6 +387,7 @@ export function mountCompass(ctx: CompassContext): void {
     modeSeg.setValue('explore');
     activeSceneId = '';
     matchOrder = 'relevance';
+    if (submittedQuery !== text) picks.clear();
     submittedQuery = text;
     if (text) activeCategory = 'all';
     const target = catalog && queryPlatform(catalog, text);
@@ -509,7 +516,7 @@ export function mountCompass(ctx: CompassContext): void {
     if (!isDownloadBoard(board) || refreshingIssues.size || refreshing || refreshRanking.disabled) return;
     refreshRanking.disabled = true;
     try {
-      if (!catalog || !marketComplete || (board === 'rising' && !freshIndex)) await loadInitial();
+      if (!catalog || !marketComplete || (board === 'rising' && !freshIndex)) await loadInitial(true);
       await refreshRankings(board);
     } finally {
       if (!signal.aborted) refreshRanking.disabled = false;
@@ -521,13 +528,17 @@ export function mountCompass(ctx: CompassContext): void {
   shelfBar.hidden = true;
   const examples = ctx.ui.h('div', 'un-cmp-examples');
   examples.hidden = true;
-  for (const text of isZh ? ['接入微信和 QQ', '把群语音转成文字', '听歌和查天气'] : ['WeChat and QQ', 'Speech to text', 'Weather']) {
+  for (const text of isZh ? ['接入微信和 QQ', 'QQ 群聊和语音转写', '听歌和查天气'] : ['WeChat and QQ', 'Speech to text', 'Weather']) {
     const sample = ctx.ui.h('button', 'un-cmp-scene-pill', text);
     sample.type = 'button';
     sample.addEventListener('click', () => submitPrimaryInput(text), { signal });
     examples.append(sample);
   }
-  deck.append(deckTop, searchCapsule, examples, categoryBar, rankingBar, rankingActions, shelfBar, sceneBar, marketStatus);
+  const goal = ctx.ui.h('div','un-cmp-goal');
+  goal.append(ctx.ui.h('strong',null,isZh?'想让大肥鱼做什么？':'What should Coo do?'),
+    ctx.ui.h('span',null,isZh?'说出目标，看看要用哪些扩展、还缺什么。也可以直接在聊天里问 Coo。':'Build a task plan or ask Coo in chat.'));
+  goal.hidden = true;
+  deck.append(deckTop, goal, searchCapsule, examples, categoryBar, rankingBar, rankingActions, shelfBar, sceneBar, marketStatus);
 
   // --- Secondary Context Bars & Main Body ---
   const subBar = ctx.ui.h('div', 'un-cmp-subbar');
@@ -940,20 +951,7 @@ export function mountCompass(ctx: CompassContext): void {
     const iconWrap = ctx.ui.h('div', 'un-cmp-card-icon');
     iconWrap.dataset.tone = secMeta.tone;
     iconWrap.setAttribute('aria-hidden', 'true');
-    const fallback = svgIcon(doc, secMeta.icon, 20);
-    iconWrap.append(fallback);
-    if (isSafeHttpsUrl(item.sources.icon)) {
-      const img = ctx.ui.h('img', 'un-cmp-ext-img');
-      img.src = item.sources.icon;
-      img.alt = '';
-      img.loading = 'lazy';
-      img.addEventListener('load', () => {
-        fallback.remove();
-        iconWrap.classList.add('has-img');
-      }, { once: true, signal });
-      img.addEventListener('error', () => img.remove(), { once: true, signal });
-      iconWrap.append(img);
-    }
+    packageIcon(ctx, iconWrap, item);
 
     const body = ctx.ui.h('div', 'un-cmp-card-body');
     const headRow = ctx.ui.h('div', 'un-cmp-card-head');
@@ -1575,7 +1573,8 @@ export function mountCompass(ctx: CompassContext): void {
         const candidates = preview.catalog.packages.filter(pkg =>
           (!compatibleOnly || resolveOsCompat(pkg, selectedPlatform).allowed)
           && (!officialOnly || pkg.score.official || pkg.score.certified),
-        ).sort((a, b) => a.id.localeCompare(b.id));
+        );
+        candidates.sort(previewOrder(activeRanking));
         const countOf = (pkg: Package) => rising ? pkg.score.weekly : pkg.score.downloads;
         const observed = candidates.filter(pkg => countOf(pkg) !== null);
         const fetching = refreshingIssues.has(activeRanking);
@@ -1584,7 +1583,7 @@ export function mountCompass(ctx: CompassContext): void {
           : (isZh ? '完整榜单尚未就绪。' : 'The complete ranking is not ready.');
         contentArea.append(ctx.ui.h('p', 'un-cmp-muted', note),
           ctx.ui.h('p', 'un-cmp-muted', isZh
-            ? `当前候选 ${candidates.length} 项 · 取得下载统计 ${observed.length} 项 · 预览不标名次`
+            ? `当前候选 ${candidates.length} 项 · 取得下载统计 ${observed.length} 项 · 按已知下载量预览，缺数置后，不标名次`
             : `${candidates.length} candidates · ${observed.length} with download data · unranked preview`));
         if (preview.source === 'registry') contentArea.append(ctx.ui.h('p', 'un-cmp-muted', isZh
           ? '预览数据来源：npm 搜索的滚动下载统计。' : 'Preview source: rolling download counts from npm search.'));
@@ -1741,6 +1740,11 @@ export function mountCompass(ctx: CompassContext): void {
         desc: s.searchPageSub(total),
       });
       const grouped = groups.length > 1;
+      const tasks = taskGroups(groups);
+      if (grouped || tasks.some(g => g.hits.some(hit => hit.evidence.length))) {
+        contentArea.append(missionView(ctx,isZh,submittedQuery,selectedPlatform,tasks,installed,picks,
+          p => openDrawerFor(receipt(p,selectedPlatform))));
+      }
       const shortcuts = ctx.ui.h('nav', 'un-cmp-needs-nav');
       shortcuts.setAttribute('aria-label', isZh ? '跳到对应需求' : 'Jump to a need');
       renderMetaBar(grouped ? [shortcuts] : [], [makeMatchSortSelect(), makePageSizeSelect()]);
@@ -1834,6 +1838,27 @@ export function mountCompass(ctx: CompassContext): void {
 
     // Explore: All / Fresh / Curated Category
     renderSubBar(null);
+    if (activeCategory === 'all' && isZh) {
+      const example = 'QQ 群聊和语音转写';
+      const groups = searchCatalogGroups(filteredCatalog,example,{platform:selectedPlatform, compatibleOnly:true});
+      const rows = mission(groups,selectedPlatform,installed,new Map());
+      if (rows.length === 2 && rows.every(row => row.verified)) {
+        const preview = ctx.ui.h('div','un-cmp-plan-preview');
+        const text = ctx.ui.h('div');
+        text.append(ctx.ui.h('small',null,'试算一件事'),ctx.ui.h('strong',null,'我想把 QQ 群里的语音转成文字'));
+        preview.append(text);
+        for (const mode of ['few','light'] as const) {
+          const bundle = new Set(assemble(rows,mode,installed).values());
+          const costs = [...bundle].map(id=>budget(pkgById.get(id)!));
+          const tokens = costs.includes(null)?'估算不全':'约 '+formatNum.format(costs.reduce<number>((a,b)=>a+(b??0),0))+' tokens';
+          const metric = ctx.ui.h('div');
+          metric.append(ctx.ui.h('small',null,mode==='few'?'尽量少装':'低上下文'),ctx.ui.h('strong',null,bundle.size+' 个包 · '+tokens));
+          preview.append(metric);
+        }
+        preview.append(ctx.ui.button('看看怎么搭',{size:'sm',onClick:()=>submitPrimaryInput(example)}));
+        contentArea.append(preview);
+      }
+    }
     const updatedDate = new Date(catalog.generatedAt);
 
     if (activeCategory === 'fresh') {
@@ -1893,6 +1918,7 @@ export function mountCompass(ctx: CompassContext): void {
     rankingBar.hidden = activeTab !== 'rankings';
     rankingActions.hidden = rankingBar.hidden || !isDownloadBoard(activeRanking) || !!ctx.standalone;
     examples.hidden = activeTab !== 'explore' || !!selectedAuthor || !!submittedQuery || activeCategory !== 'all';
+    goal.hidden = examples.hidden;
     shelfBar.hidden = activeTab !== 'library';
     updateBadge();
     for (const { id, button } of rankingTabs) button.setAttribute('aria-pressed', String(id === activeRanking));
@@ -1902,7 +1928,9 @@ export function mountCompass(ctx: CompassContext): void {
   }
 
   // The bundled catalog supplements declarations only when the registry version agrees.
-  const bundled = ctx.invoke<Catalog>('snapshot', ['enhanced-catalog.json']).catch(() => null);
+  const snapshot=()=>ctx.invoke<Catalog>('snapshot',['enhanced-catalog.json']).catch(()=>null);
+  const bundled=ctx.standalone ? snapshot() : ctx.invoke<{catalog:Catalog}>('market-view',['peek'])
+    .then(view=>view.catalog).catch(snapshot);
   const detected = ctx.invoke<Platform>('platform').catch(() => hostPlatform);
 
   let freshIndex = false;
@@ -1913,29 +1941,19 @@ export function mountCompass(ctx: CompassContext): void {
     for (let i = compareIds.length - 1; i >= 0; i--) if (!pkgById.has(compareIds[i])) compareIds.splice(i, 1);
     for (const id of ['hot', 'rising'] as const) {
       delete rankingPreviews[id];
-      if (next.source !== 'host') {
+      if (ctx.standalone && next.source !== 'host') {
         const saved = prepareRankingIssue(next, id, Date.now(), {});
         if (saved && (!issues[id] || saved.publishedAt > issues[id]!.publishedAt)) issues[id] = saved;
       }
     }
     updateBadge();
   };
-  const loadInitial = async () => {
+  const loadInitial = async (force=false) => {
     if (refreshing || signal.aborted) return;
-    if (books.loaded) void books.load();
+    if (books.loaded && force) void books.load();
     refreshing = true;
     refreshMarket.disabled = true;
-    marketStatus.textContent = isZh ? '正在读取市场…' : 'Reading marketplace…';
-    const readCategory = async (kind: 'world' | 'provider' | 'bot'): Promise<MarketResponse> => {
-      const response = await fetch(`/api/extensions/search?kind=${kind}`, {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]), cache: 'no-store',
-        headers: { 'x-cortico-language': ctx.language },
-      });
-      if (!response.ok) throw new Error(`market ${response.status}`);
-      const data = await response.json() as MarketResponse;
-      if (!Array.isArray(data.hits) || data.partial) throw new Error('incomplete market');
-      return { ...data, hits: data.hits.map(hit => ({ ...hit, kind })) };
-    };
+    if(force || !catalog)marketStatus.textContent = isZh ? '正在读取市场…' : 'Reading marketplace…';
     try {
       if (ctx.standalone) {
         const base = await bundled;
@@ -1957,41 +1975,23 @@ export function mountCompass(ctx: CompassContext): void {
         if (activeTab !== 'idea' || !submittedIdea) renderAll();
         return;
       }
-      const responses = await Promise.all((['world', 'provider', 'bot'] as const).map(async kind => {
-        try { return await readCategory(kind); }
-        catch {
-          if (signal.aborted) return null;
-          return readCategory(kind).catch(() => null);
-        }
-      }));
-      if (signal.aborted) return;
-      if (responses.some(row => row === null)) throw new Error('incomplete market');
-      const complete = responses.filter(row => row !== null);
-      const [host, extra] = await Promise.all([detected, bundled]);
-      if (signal.aborted) return;
-      hostPlatform = host;
-      if (!platformChosen) {
-        selectedPlatform = hostPlatform;
-        platformSelect.value = selectedPlatform;
-      }
-      const now = new Date();
-      retainRankingCounts(complete, catalog, now);
-      if (!complete[0]?.hits.length || complete.some(row => row.index?.error)) throw new Error('incomplete market');
-      const latest = mergeLiveMarket(complete, extra, now);
-      adopt(latest);
-      ctx.memo.set(savedMarketKey, latest);
-      marketComplete = true;
-      freshIndex = complete.every(row => row.index && !row.index.error && !row.index.stale);
-      const timestamp = now.toLocaleTimeString(s.locale);
-      marketStatus.textContent = isZh
-        ? `市场获取于 ${timestamp} · 共 ${latest.universe} 个扩展${freshIndex ? '' : ' · 官方索引可能落后'}`
-        : `Market fetched at ${timestamp} · ${latest.universe} extensions${freshIndex ? '' : ' · Official index may lag'}`;
+      const view=await ctx.invoke<{catalog:Catalog|null;fresh:boolean;asOf:string}>('market-view',
+        [force?'force':'check',catalog?.revision??catalog?.generatedAt]);
+      if(signal.aborted)return;
+      if(view.catalog)adopt(view.catalog);
+      if(!catalog)throw new Error('empty catalog');
+      freshIndex=view.fresh;
+      marketComplete=view.fresh;
+      const timestamp=new Date(catalog.generatedAt).toLocaleString(s.locale);
+      marketStatus.textContent=(isZh ? (freshIndex?'市场核验于 ':'沿用上次目录 · ') : (freshIndex?'Verified ':'Saved catalog · '))+
+        timestamp+' · '+s.sectionPageSub(catalog.packages.length);
+      if(!view.catalog)return;
       // Keep evidence, expanded branches and drafts from the submitted scan visible
       // until the user explicitly runs another scan.
       if (activeTab !== 'idea' || !submittedIdea || !contentArea.querySelector('.un-cmp-verdict')) renderAll();
     } catch {
       if (signal.aborted) return;
-      marketComplete = false;
+      marketComplete = freshIndex = false;
       if (!catalog) {
         const fallback = await bundled;
         if (signal.aborted) return;
@@ -2015,44 +2015,41 @@ export function mountCompass(ctx: CompassContext): void {
     if (ctx.standalone || !source || !marketComplete || signal.aborted || refreshing || refreshingIssues.size) return;
     const now = Date.now();
     const indexComplete = freshIndex;
-    const due = manual ? [manual] : (['hot', 'rising'] as const).filter(id => now - (attempts[id] ?? 0) >=
-      (issues[id] && issues[id]!.publishedAt >= (attempts[id] ?? 0) ? RANKING_INTERVAL_MS : RANKING_RETRY_MS)
-      && (id === 'hot' || indexComplete || !issues.rising));
+    const due = manual ? [manual] : (['hot', 'rising'] as const).filter(id =>
+      rankingDue(now, attempts[id], issues[id]) && (id === 'hot' || indexComplete || !issues.rising));
     let fallback: Promise<RegistryRanking | null> | undefined;
     if (!due.length) return;
     refreshRanking.disabled = true;
     await Promise.all(due.map(async id => {
       attempts[id] = now;
-      ctx.memo.set(`ranking-attempts-v2:${s.lang}`, attempts);
       refreshingIssues.add(id);
       if (activeTab === 'rankings') renderContentOnly();
       try {
         const window: DownloadWindow = id === 'hot' ? 'month' : 'week';
-        const sameDay = source.generatedAt.slice(0, 10) === new Date(now).toISOString().slice(0, 10);
-        const missing = source.packages.filter(pkg => (id === 'hot' || isRisingCandidate(pkg, source))
-          && (manual || !sameDay || (id === 'hot' ? pkg.score.downloads : pkg.score.weekly) === null)).map(pkg => pkg.id);
+        const missing = source.packages.filter(pkg => id === 'hot' || isRisingCandidate(pkg,source)).map(pkg=>pkg.id);
         const counts: Record<string, number> = Object.create(null);
         for (let i = 0; i < missing.length && !signal.aborted; i += 1000) {
-          const result = await ctx.invoke<RankingDownloadResult>('ranking-downloads', [missing.slice(i, i + 1000), window, Boolean(manual)]).catch(() => null);
+          const result = await ctx.invoke<RankingDownloadResult>('ranking-downloads', [missing.slice(i, i + 1000), window, true]).catch(() => null);
           if (result?.counts) Object.assign(counts, result.counts);
           if (result?.rateLimited) break;
         }
         if (signal.aborted || source !== catalog || new Date().toISOString().slice(0, 10) !== new Date(now).toISOString().slice(0, 10)) return;
         const canPublish = id === 'hot' || indexComplete;
-        let issue = canPublish ? prepareRankingIssue(source, id, now, counts, undefined, !!manual) : null;
+        let issue = canPublish ? checkedRanking(source,id,now,counts) : null;
         if (!issue) {
           fallback ??= ctx.invoke<RegistryRanking>('registry-ranking').catch(() => null);
           const alternate = await fallback;
           if (signal.aborted) return;
           if (source !== catalog || new Date().toISOString().slice(0, 10) !== new Date(now).toISOString().slice(0, 10)) return;
-          if (canPublish) issue = prepareRankingIssue(source, id, now, counts, alternate?.[window], !!manual);
+          if (canPublish) issue = checkedRanking(source,id,now,counts,alternate?.[window]);
           if (!issue) rankingPreviews[id] = prepareRankingPreview(source, id, now, counts, alternate?.[window]);
         }
         if (issue) {
           issues[id] = issue;
-          ctx.memo.set(`ranking-issues-v2:${s.lang}`, issues);
+          ctx.memo.set(`ranking-issues-v3:${s.lang}`, issues);
         }
       } finally {
+        if (source!==catalog || new Date(now).toISOString().slice(0,10)!==new Date().toISOString().slice(0,10)) delete attempts[id];
         refreshingIssues.delete(id);
         if (!signal.aborted && !refreshingIssues.size) refreshRanking.disabled = false;
         if (!signal.aborted && activeTab === 'rankings') renderContentOnly();
@@ -2061,15 +2058,30 @@ export function mountCompass(ctx: CompassContext): void {
   }
 
   const marketTimer = doc.defaultView?.setInterval(() => {
-    if (ctx.standalone !== 'file' && doc.visibilityState === 'visible') void loadInitial();
+    if (ctx.standalone && ctx.standalone !== 'file' && doc.visibilityState === 'visible') void loadInitial();
   }, 30 * 60_000);
+  doc.addEventListener('visibilitychange',()=>{
+    if(!ctx.standalone && doc.visibilityState==='visible') void loadInitial().then(()=>refreshRankings());
+  },{signal});
   const rankingTimer = doc.defaultView?.setInterval(() => {
-    if (doc.visibilityState === 'visible') void refreshRankings();
+    if (doc.visibilityState !== 'visible' || ctx.standalone) return;
+    if(!ctx.standalone) void loadInitial().then(()=>refreshRankings());
+    else void refreshRankings();
   }, 60_000);
   signal.addEventListener('abort', () => {
     doc.defaultView?.clearInterval(marketTimer);
     doc.defaultView?.clearInterval(rankingTimer);
   }, { once: true });
+  // Only the authenticated Coo panel has a local deployment inventory.
+  if (!ctx.standalone) void fetch('/api/extensions',{signal,cache:'no-store'})
+    .then(r => r.ok ? r.json() : null).then(data => {
+      if (signal.aborted || !Array.isArray(data?.extensions)) return;
+      for (const item of data.extensions) {
+        if (item?.state !== 'removed' && typeof item?.name === 'string' && typeof item.installedVersion === 'string')
+          installed.set(item.name,item.installedVersion);
+      }
+      if (activeTab === 'explore' && !selectedAuthor && catalog) renderContentOnly();
+    }).catch(() => {});
   void books.load();
   if (catalog) renderAll();
   void detected.then(platform => {
@@ -2082,7 +2094,7 @@ export function mountCompass(ctx: CompassContext): void {
   void bundled.then(base => {
     if (!base || catalog || signal.aborted) return;
     adopt(base);
-    marketStatus.textContent = (isZh ? '正在刷新 · 内置目录 ' : 'Refreshing · bundled catalog ') +
+    marketStatus.textContent = (isZh ? '正在刷新 · 本地目录 ' : 'Refreshing · saved catalog ') +
       new Date(base.generatedAt).toLocaleString(s.locale);
     renderAll();
   });
