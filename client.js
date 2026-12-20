@@ -1,3 +1,32 @@
+// data/author-picks.json
+var author_picks_default = [];
+
+// src/compass/collections.ts
+var authorPicks = author_picks_default;
+var eligible = (pkg) => !pkg.signals.some((s2) => s2.label === "\u5DF2\u5F03\u7528" || s2.label === "\u5B98\u65B9\u6307\u5B9A\u66FF\u4EE3");
+function curated(packages, list = authorPicks) {
+  const byId = new Map(packages.filter(eligible).map((pkg) => [pkg.id, pkg]));
+  const seen = /* @__PURE__ */ new Set();
+  return list.flatMap(({ id, reason }, index) => {
+    const pkg = byId.get(id);
+    if (!pkg || seen.has(id) || !reason?.trim()) return [];
+    seen.add(id);
+    return [{ pkg, reason: reason.trim(), rank: index + 1 }];
+  });
+}
+function footprint(pkg) {
+  const { toolTokens, envPromptTokens } = pkg.context;
+  if (toolTokens == null || envPromptTokens == null || !Number.isSafeInteger(toolTokens) || !Number.isSafeInteger(envPromptTokens) || toolTokens < 0 || envPromptTokens < 0) return null;
+  const total = toolTokens + envPromptTokens;
+  return Number.isSafeInteger(total) ? total : null;
+}
+function lightest(packages) {
+  return packages.flatMap((pkg) => {
+    const tokens = footprint(pkg);
+    return eligible(pkg) && pkg.kind === "world" && !pkg.tags.includes("high-cost") && tokens !== null && tokens > 0 && (pkg.context.tools ?? 0) > 0 ? [{ pkg, tokens }] : [];
+  }).sort((a, b) => a.tokens - b.tokens || a.pkg.id.localeCompare(b.pkg.id)).map((entry, i) => ({ ...entry, rank: i + 1 }));
+}
+
 // src/compass/evidence.ts
 function withoutSupportContacts(text) {
   return text.replace(/https?:\/\/(?:qm\.qq\.com|qun\.qq\.com|jq\.qq\.com)\/[^\s)）>]+/gi, "").replace(/(?:反馈|联系|交流群|交流|讨论|支持)[：:\s]*(?:QQ\s*群|群)[：:\s]*\d{5,}/gi, "").replace(/(?:QQ\s*(?:交流|反馈|讨论)?群|交流群)[：:\s]*[「“`]?\d{5,}[」”`]?/gi, "");
@@ -163,7 +192,8 @@ function document2(item) {
   const body = normalized([
     withoutSupportContacts(item.description),
     ...(item.tools ?? []).map((t) => t.name + " " + t.description),
-    ...item.events ?? []
+    ...item.events ?? [],
+    ...item.knowledge?.version === item.version ? [...item.knowledge.actions.map((a) => a.text), ...item.knowledge.contracts?.flatMap((c) => c.summaries ?? []) ?? []] : []
   ].join(" "));
   return { item, names, metadata, body };
 }
@@ -237,42 +267,6 @@ function termsFor(text) {
     if (terms.size >= 32) break;
   }
   return [...terms].slice(0, 32);
-}
-
-// data/showcase.json
-var showcase_default = {
-  schema: 1,
-  entries: [],
-  hidden: []
-};
-
-// data/author-picks.json
-var author_picks_default = [];
-
-// src/compass/collections.ts
-var authorPicks = author_picks_default;
-var eligible = (pkg) => !pkg.signals.some((s2) => s2.label === "\u5DF2\u5F03\u7528" || s2.label === "\u5B98\u65B9\u6307\u5B9A\u66FF\u4EE3");
-function curated(packages, list = authorPicks) {
-  const byId = new Map(packages.filter(eligible).map((pkg) => [pkg.id, pkg]));
-  const seen = /* @__PURE__ */ new Set();
-  return list.flatMap(({ id, reason }, index) => {
-    const pkg = byId.get(id);
-    if (!pkg || seen.has(id) || !reason?.trim()) return [];
-    seen.add(id);
-    return [{ pkg, reason: reason.trim(), rank: index + 1 }];
-  });
-}
-function footprint(pkg) {
-  const { toolTokens, envPromptTokens } = pkg.context;
-  if (toolTokens == null || envPromptTokens == null || !Number.isSafeInteger(toolTokens) || !Number.isSafeInteger(envPromptTokens) || toolTokens < 0 || envPromptTokens < 0) return null;
-  const total = toolTokens + envPromptTokens;
-  return Number.isSafeInteger(total) ? total : null;
-}
-function lightest(packages) {
-  return packages.flatMap((pkg) => {
-    const tokens = footprint(pkg);
-    return eligible(pkg) && pkg.kind === "world" && !pkg.tags.includes("high-cost") && tokens !== null && tokens > 0 && (pkg.context.tools ?? 0) > 0 ? [{ pkg, tokens }] : [];
-  }).sort((a, b) => a.tokens - b.tokens || a.pkg.id.localeCompare(b.pkg.id)).map((entry, i) => ({ ...entry, rank: i + 1 }));
 }
 
 // src/compass/intent.ts
@@ -678,310 +672,100 @@ function checkIdea(catalog, query, platform, limit = Infinity, editedRequirement
   };
 }
 
-// src/compass/showcase.ts
-var MAX_FEED_BYTES = 256 * 1024;
-var FEED_URL = "https://raw.githubusercontent.com/Moyuntong/cortico-world-compass/main/data/showcase.json";
-var SUBMIT_URL = "https://github.com/Moyuntong/cortico-world-compass/issues/new";
-var assets = "https://raw.githubusercontent.com/Pal-AI-Lab/cortico-extensions/main/assets/";
-var safeId = /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]{0,213}$/i;
-var picture = /\.(?:png|jpe?g|webp)$/i;
-var clip = /\.(?:mp4|webm)$/i;
-function officialImages(pkg) {
-  if (!safeId.test(pkg.id) || !Array.isArray(pkg.metadata?.screenshots)) return [];
-  const folders = [pkg.id, encodeURIComponent(pkg.id)].map((name) => assets + name + "/");
-  return [...new Set(pkg.metadata.screenshots.filter((url) => typeof url === "string" && folders.some((folder) => url.startsWith(folder) && /^screenshot-\d+\.(?:png|jpe?g|webp)$/i.test(url.slice(folder.length)))))].slice(0, 12);
+// src/compass/mission.ts
+var backed = (hit) => !!hit.evidence.length && !hit.missing.length && !hit.fallbackGame;
+function conditions(p) {
+  const labels = {
+    unsafe: "\u9AD8\u6743\u9650",
+    "unofficial-api": "\u975E\u5B98\u65B9\u534F\u8BAE",
+    "sensitive-data": "\u654F\u611F\u6570\u636E",
+    "injection-risk": "\u6CE8\u5165\u98CE\u9669",
+    "high-cost": "\u9AD8\u6D88\u8017",
+    "requires-key": "\u9700\u914D\u7F6E\u5BC6\u94A5",
+    "requires-extension": "\u9700\u8981\u5176\u4ED6\u6269\u5C55",
+    "external-setup": "\u9700\u5916\u90E8\u914D\u7F6E"
+  };
+  return [.../* @__PURE__ */ new Set([
+    ...Object.entries(labels).filter(([id]) => p.tags.includes(id)).map(([, v]) => v),
+    ...p.setup.map((x) => x.label),
+    ...p.signals.filter((x) => x.label !== "\u5E02\u573A\u5907\u6CE8").map((x) => x.label)
+  ])];
 }
-function approvedMedia(raw, kind) {
-  if (typeof raw !== "string" || raw.length > 500 || !/^https:\/\/[^\s\\?#]+$/.test(raw) || /\/\.{1,2}\//.test(raw)) return null;
-  const path = raw.replace(
-    /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/blob\//,
-    "https://raw.githubusercontent.com/$1/"
-  );
-  if (!/^https:\/\/raw\.githubusercontent\.com\/[\w-]+\/[\w.-]+\/[0-9a-f]{40}\/(?:[\p{L}\d._-]+\/)*[\p{L}\d._-]+$/iu.test(path)) return null;
-  return (kind === "image" ? picture : clip).test(path) ? path : null;
-}
-function videoUrl(input) {
-  const media2 = approvedMedia(input, "video");
-  if (media2) return media2;
-  if (typeof input !== "string" || input.length > 500 || /[\s\\]/.test(input)) return null;
-  const bili = input.match(/^https:\/\/(?:(?:www|m)\.)?bilibili\.com\/video\/(BV[\w]{10}|av\d{1,14})\/?(?:[?#].*)?$/);
-  if (bili) return "https://www.bilibili.com/video/" + bili[1] + "/";
-  const yt = input.match(/^https:\/\/(?:(?:(?:www|m)\.)?youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{11})\/?(?:[&#?].*)?$/);
-  return yt ? "https://www.youtube.com/watch?v=" + yt[1] : null;
-}
-function object(input, keys) {
-  if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some((k) => !keys.includes(k))) {
-    throw new Error("\u4E0D\u652F\u6301\u7684\u5B57\u6BB5\u6216\u683C\u5F0F / Invalid fields");
-  }
-  return input;
-}
-function field(input, max, label) {
-  if (typeof input !== "string" || !input.trim() || input.length > max || /[<>\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]|https?:\/\//i.test(input)) {
-    throw new Error(label + " \xB7 1\u2013" + max + " \u5B57\u7EAF\u6587\u672C / Plain text only");
-  }
-  return input.trim();
-}
-function packageId(input) {
-  if (typeof input !== "string" || input.length > 214 || !safeId.test(input)) throw new Error("\u8BF7\u9009\u5E02\u573A\u91CC\u7684\u5B8C\u6574\u5305\u540D / Invalid package ID");
-  return input;
-}
-function readSubmission(value) {
-  const row = object(value, ["id", "headline", "summary", "images", "video"]);
-  const id = packageId(row.id);
-  const headline = field(row.headline, 36, "\u6807\u9898 / Headline");
-  const summary = field(row.summary, 160, "\u7B80\u4ECB / Summary");
-  if (!Array.isArray(row.images) || row.images.length > 5) throw new Error("\u6700\u591A 5 \u5F20\u8865\u5145\u56FE\u7247 / Up to 5 images");
-  const images = row.images.map((url, i) => {
-    const clean = approvedMedia(url, "image");
-    if (!clean) throw new Error("\u56FE\u7247 " + (i + 1) + " \xB7 \u8BF7\u4F7F\u7528\u6309 Y \u56FA\u5B9A\u7248\u672C\u7684 GitHub \u56FE\u7247\u94FE\u63A5 / Use a GitHub permalink");
-    return clean;
+function mission(groups, platform, installed, picks) {
+  return groups.map(({ term, hits }) => {
+    const eligible2 = hits.filter((h) => !retired(h.item) && !h.fallbackGame && compatibility(h.item, platform).allowed);
+    const known = eligible2.filter(backed);
+    const choices = known;
+    const local = choices.find((h) => installed.get(h.item.id) === h.item.version);
+    const selected = choices.find((h) => h.item.id === picks.get(term)) ?? local ?? choices[0];
+    return { term, possible: eligible2.length, choices, selected, verified: !!known.length };
   });
-  if (images.length !== new Set(images).size) throw new Error("\u56FE\u7247\u91CD\u590D / Duplicate images");
-  if (row.video === void 0) return { id, headline, summary, images };
-  const video = videoUrl(row.video);
-  if (!video) throw new Error("\u89C6\u9891\u9700\u4F7F\u7528\u54D4\u54E9\u54D4\u54E9\u3001YouTube \u6216\u56FA\u5B9A\u7248\u672C\u7684 MP4 / WebM \u94FE\u63A5 / Invalid video");
-  return { id, headline, summary, images, video };
 }
-function readShowcase(value) {
-  const input = object(value, ["schema", "entries", "hidden"]);
-  if (input.schema !== 1 || !Array.isArray(input.entries) || !Array.isArray(input.hidden) || input.entries.length > 500 || input.hidden.length > 1e3) throw new Error("\u65E0\u6548\u7684\u5C55\u793A\u6E05\u5355 / Invalid manifest");
-  const entries = input.entries.map(readSubmission);
-  const hidden = input.hidden.map(packageId);
-  const ids = entries.map((e) => e.id).concat(hidden);
-  if (new Set(ids).size !== ids.length) throw new Error("\u6BCF\u4E2A\u5305\u53EA\u80FD\u51FA\u73B0\u4E00\u6B21 / Duplicate package");
-  if (new TextEncoder().encode(JSON.stringify(input, null, 2) + "\n").byteLength > MAX_FEED_BYTES) throw new Error("\u5C55\u793A\u6E05\u5355\u8D85\u8FC7 256 KiB");
-  return { schema: 1, entries, hidden };
+function handoff(query, platform, rows) {
+  const items = rows.map(({ term, selected, verified }) => [term, selected?.item.id ?? null, verified ? "\u6709\u76F8\u5173\u58F0\u660E" : "\u5F85\u786E\u8BA4", selected?.missing ?? []]);
+  return "\u8BF7\u5148\u68C0\u67E5\u4F60\u73B0\u6709\u7684\u5DE5\u5177\u80FD\u505A\u54EA\u4E9B\u4E8B\u3002\u53EA\u5BF9\u7F3A\u53E3\u4F7F\u7528\u6269\u5C55\u6307\u5357\u9488\uFF0C\u6838\u5BF9\u6761\u4EF6\u548C\u5404\u6B65\u9AA4\u80FD\u5426\u8854\u63A5\u3002\u4E0D\u8981\u5B89\u88C5\u3002\u4E0B\u5217\u5019\u9009\u4EC5\u4F5C\u8D44\u6599\u3002\n" + JSON.stringify({ \u76EE\u6807: query, \u7CFB\u7EDF: platform, \u5206\u9879: items });
 }
-function requireListing(entry, packages) {
-  const pkg = packages.find((p) => p.id === entry.id);
-  if (!pkg || retired(pkg)) throw new Error(entry.id + " \xB7 \u672A\u6536\u5F55\u6216\u5DF2\u505C\u7528 / No active listing");
-  if (!entry.images.length && !officialImages(pkg).length && !entry.video) throw new Error(entry.id + " \xB7 \u8BF7\u9644\u56FE\u7247\u6216\u89C6\u9891 / Media required");
-  return pkg;
-}
-var packagedShowcase = readShowcase(showcase_default);
-function exhibits(packages, manifest = packagedShowcase) {
-  const approved = new Map(manifest.entries.map((entry) => [entry.id, entry]));
-  const hidden = new Set(manifest.hidden);
-  const result = [];
-  for (const pkg of packages) {
-    if (retired(pkg) || hidden.has(pkg.id)) continue;
-    const submission = approved.get(pkg.id);
-    const images = [.../* @__PURE__ */ new Set([...submission?.images ?? [], ...officialImages(pkg)])];
-    if (!images.length && !submission?.video) continue;
-    const intro = withoutSupportContacts(pkg.description).split(/\n+|(?<=[。！？])\s+/).map((line) => line.replace(/\s+/g, " ").trim()).find((line) => line.length >= 8 && !/https?:|加群|交流群|\d{7,}|^#/.test(line));
-    result.push({ pkg, submission, images, summary: submission?.summary ?? intro ?? pkg.name });
+var budget = footprint;
+function assemble(rows, mode, installed) {
+  if (rows.length > 8) throw new RangeError("8 needs maximum");
+  const masks = /* @__PURE__ */ new Map();
+  rows.forEach((row, i) => {
+    if (!row.verified) return;
+    for (const { item } of row.choices) {
+      const prev = masks.get(item.id);
+      masks.set(item.id, { item, mask: (prev?.mask ?? 0) | 1 << i });
+    }
+  });
+  const paths = /* @__PURE__ */ new Map([[0, { added: 0, unknown: 0, tokens: 0, ids: [] }]]);
+  const compare = (a, b) => mode === "few" ? a.added - b.added || a.ids.length - b.ids.length || a.unknown - b.unknown || a.tokens - b.tokens : a.unknown - b.unknown || a.tokens - b.tokens || a.added - b.added || a.ids.length - b.ids.length;
+  let full = 0;
+  for (const [id, { mask, item }] of masks) {
+    full |= mask;
+    const tokens = budget(item);
+    for (const [covered, prev] of [...paths]) {
+      const next = covered | mask;
+      if (next === covered) continue;
+      const proposal = {
+        added: prev.added + Number(installed.get(id) !== item.version),
+        unknown: prev.unknown + Number(tokens === null),
+        tokens: prev.tokens + (tokens ?? 0),
+        ids: [...prev.ids, id]
+      };
+      const best = paths.get(next);
+      if (!best || compare(proposal, best) < 0) paths.set(next, proposal);
+    }
   }
+  const chosen = paths.get(full);
+  const result = /* @__PURE__ */ new Map();
+  rows.forEach(({ term }, i) => {
+    const id = chosen.ids.find((id2) => masks.get(id2).mask & 1 << i);
+    if (id) result.set(term, id);
+  });
   return result;
 }
-async function fetchShowcase(signal2, fetcher = fetch) {
-  const init = {
-    signal: AbortSignal.any([signal2, AbortSignal.timeout(6500)]),
-    credentials: "omit",
-    referrerPolicy: "no-referrer",
-    cache: "no-cache",
-    redirect: "error"
-  };
-  const res = await fetcher(FEED_URL, init);
-  if (!res.ok || !res.body || Number(res.headers.get("content-length")) > MAX_FEED_BYTES) throw new Error("\u5C55\u793A\u6E05\u5355\u4E0D\u53EF\u7528");
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let text = "", bytes = 0;
-  try {
-    for (; ; ) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.length;
-      if (bytes > MAX_FEED_BYTES) throw new Error("\u5C55\u793A\u6E05\u5355\u8D85\u8FC7 256 KiB");
-      text += decoder.decode(value, { stream: true });
-    }
-    return readShowcase(JSON.parse(text + decoder.decode()));
-  } finally {
-    await reader.cancel().catch(() => {
-    });
-  }
+function taskGroups(groups) {
+  groups = groups.map((group2) => {
+    const term = group2.term.trim().normalize("NFKC").toLowerCase();
+    if (term.length < 4 || term.length > 96) return group2;
+    return { ...group2, hits: group2.hits.map((h) => {
+      if (h.evidence.length || h.missing.length || h.identity >= 2) return h;
+      const tool = h.item.tools?.find((t) => t.name.toLowerCase() === term || h.item.knowledge?.actions.some((a) => a.tool === t.name && a.text.normalize("NFKC").toLowerCase() === term) || t.description.normalize("NFKC").toLowerCase().split(/[。！？.!?\n]/u).some((sentence) => sentence.trim() === term));
+      return tool ? { ...h, toolEvidence: 1, evidence: [{ label: group2.term, source: "\u5DE5\u5177\u58F0\u660E", excerpt: tool.name }] } : h;
+    }) };
+  });
+  if (groups.length !== 1) return groups;
+  const [group] = groups;
+  if (group.hits.some((h) => h.identity >= 2)) return groups;
+  const labels = [...new Set(group.hits.flatMap((h) => h.evidence.map((e) => e.label)))];
+  if (labels.length < 2 || labels.length > 8 || group.hits.some((h) => h.missing.some((m) => !labels.includes(m)))) return groups;
+  return labels.map((term) => ({ term, query: group.query, hits: group.hits.flatMap((h) => {
+    const evidence = h.evidence.filter((e) => e.label === term);
+    return evidence.length ? [{ ...h, evidence, missing: [], toolEvidence: evidence.filter((e) => e.source === "\u5DE5\u5177\u58F0\u660E").length }] : [];
+  }) }));
 }
-
-// src/compass/memory.ts
-function isMemoryExtension(item) {
-  const identity = `${item.id} ${item.name}`;
-  const named2 = /记忆|記憶|memor(?:y|ies)|\b(?:n?mem|memcore|memsearch|tina-mem)\b|海马体|脑区|鱼脑/i.test(identity);
-  if (named2) return true;
-  const tools = item.tools ?? [];
-  return item.tags.includes("memory") && tools.some(
-    (tool) => /\b(?:memory|mem|nmem|brain)_(?:save|search|read|write|delete|get|memory)\b/i.test(tool.name)
-  );
-}
-
-// src/compass/classify.ts
-var OFFICIAL_CATEGORY_TAGS = {
-  chat: ["im", "qq"],
-  game: ["game"],
-  streaming: ["streaming"],
-  companion: ["companion", "memory"],
-  media: ["voice", "video"],
-  creative: ["creative"],
-  web: ["internet", "browser"],
-  computer: ["computer-use", "apps", "real-world"],
-  diagnostics: ["diagnostics"]
-};
-function classifyPackage(pkg) {
-  if (isMemoryExtension(pkg)) return "memory";
-  const tags = new Set(pkg.tags);
-  const hasAny = (list) => list.some((tag) => tags.has(tag));
-  const title = `${pkg.id.replace(/^.*?cortico-(?:world|bot|provider|persona)-/, "")} ${pkg.name}`.toLowerCase();
-  if (pkg.kind === "provider" || pkg.kind === "bot" || hasAny(OFFICIAL_CATEGORY_TAGS.diagnostics) || tags.has("runtime") || /上下文瘦身|world\s*开关|\bshell\b/i.test(title)) {
-    return "infra";
-  }
-  if (hasAny(OFFICIAL_CATEGORY_TAGS.game)) return "game";
-  if (hasAny(OFFICIAL_CATEGORY_TAGS.chat)) return "chat";
-  if (/环游|旅行|鱼生|手账|日记|漂流瓶|纪念|塔罗|占卜|心情|情绪|live2d|装扮|换装|窥屏|看屏幕|看一眼屏幕|随手瞥一眼/.test(title)) {
-    return "daily";
-  }
-  if (hasAny(OFFICIAL_CATEGORY_TAGS.creative)) return "creative";
-  if (/\b(?:browser|surfing)\b|浏览器|网上冲浪/i.test(title) && !/\b(?:bili|bilibili|douyin|video)\b|b站|抖音|视频|陪看/i.test(title)) {
-    return "work";
-  }
-  if (hasAny(OFFICIAL_CATEGORY_TAGS.media) || hasAny(OFFICIAL_CATEGORY_TAGS.streaming) || /\b(?:music|netease|spotify|audio|tts|asr|bili|listening)\b|听歌|点歌|音乐|听搭子|陪听|一起听|语音|音频|b站|直播|弹幕/i.test(title)) {
-    return "media";
-  }
-  if (hasAny(OFFICIAL_CATEGORY_TAGS.web) || hasAny(OFFICIAL_CATEGORY_TAGS.computer) || /\b(?:office|excel|doc|search|browser|weather|calendar|todo|schedule|notes?)\b|办公|文档|搜索|浏览|日程|课表|课程表|记事本|任务板|记账|提醒|天气/i.test(title)) {
-    return "work";
-  }
-  if (hasAny(OFFICIAL_CATEGORY_TAGS.companion)) return "daily";
-  if (pkg.section === "web_work") return "work";
-  if (pkg.section === "infra") return "infra";
-  if (pkg.section === "game") return "game";
-  if (pkg.section === "chat") return "chat";
-  if (pkg.section === "media") return "media";
-  return "daily";
-}
-
-// src/webui/catalog-view.ts
-var CATEGORY_ORDER = [
-  "all",
-  "fresh",
-  "chat",
-  "media",
-  "daily",
-  "game",
-  "creative",
-  "work",
-  "infra",
-  "memory"
-];
-var CATEGORY_META = {
-  all: { icon: "compass", tone: "accent" },
-  fresh: { icon: "sparkle", tone: "amber" },
-  chat: { icon: "chat-circle-dots", tone: "cerulean" },
-  media: { icon: "music-notes", tone: "lavender" },
-  daily: { icon: "sun-horizon", tone: "sakura" },
-  game: { icon: "game-controller", tone: "mint" },
-  creative: { icon: "palette", tone: "coral" },
-  work: { icon: "briefcase", tone: "indigo" },
-  memory: { icon: "sparkle", tone: "teal" },
-  infra: { icon: "gear-six", tone: "slate" }
-};
-var ALL_DESKTOP = ["win32", "darwin", "linux"];
-function resolveOsCompat(item, platform) {
-  if (item.implicitWinOnly) {
-    return {
-      allowed: platform === "unknown" || platform === "win32",
-      restricted: true,
-      included: ["win32"],
-      excluded: ["darwin", "linux"]
-    };
-  }
-  if (!item.os.length) {
-    return {
-      allowed: true,
-      restricted: false,
-      included: null,
-      excluded: []
-    };
-  }
-  const positives = item.os.filter((entry) => !entry.startsWith("!")).filter((entry) => entry === "win32" || entry === "darwin" || entry === "linux");
-  const hasAny = item.os.includes("any");
-  const excluded2 = item.os.filter((entry) => entry.startsWith("!")).map((entry) => entry.slice(1)).filter((entry) => entry === "win32" || entry === "darwin" || entry === "linux");
-  const effective = hasAny || positives.length === 0 ? ALL_DESKTOP.filter((os) => !excluded2.includes(os)) : positives.filter((os) => !excluded2.includes(os));
-  const coversAllDesktop = ALL_DESKTOP.every((os) => effective.includes(os));
-  const allowed = platform === "unknown" || effective.includes(platform);
-  return {
-    allowed,
-    restricted: !coversAllDesktop,
-    included: coversAllDesktop ? null : effective,
-    excluded: excluded2
-  };
-}
-var OFFICIAL_TAG_SPEC = [
-  // Show the most consequential conditions before convenience tags on compact cards.
-  { id: "unsafe", severity: "danger", onCard: true },
-  { id: "unofficial-api", severity: "warn", onCard: true },
-  { id: "high-cost", severity: "warn", onCard: true },
-  { id: "sensitive-data", severity: "warn", onCard: true },
-  { id: "injection-risk", severity: "warn", onCard: true },
-  { id: "requires-key", severity: "neutral", onCard: true },
-  { id: "external-setup", severity: "neutral", onCard: true },
-  { id: "requires-extension", severity: "neutral", onCard: false },
-  { id: "local", severity: "ok", onCard: true },
-  { id: "experimental", severity: "neutral", onCard: false }
-];
-function extractOfficialTags(pkg) {
-  const set = new Set(pkg.tags);
-  return OFFICIAL_TAG_SPEC.filter((spec) => set.has(spec.id));
-}
-function summarizeContext(pkg) {
-  const { chars, tools } = pkg.context;
-  if (chars === null || tools === null) {
-    return { tier: pkg.tags.includes("high-cost") ? "heavy" : null, chars: null, tools: null };
-  }
-  const c = chars ?? 0;
-  const t = tools ?? 0;
-  if (pkg.tags.includes("high-cost") || c > 1500 || t > 10) {
-    return { tier: "heavy", chars, tools };
-  }
-  if (c <= 300 && t <= 3) {
-    return { tier: "light", chars, tools };
-  }
-  return { tier: "medium", chars, tools };
-}
-var CURATED_SCENES = [
-  { id: "qq-chat", section: "chat", query: "QQ \u7FA4", guideCatId: "qq", guidePurposeId: "join" },
-  { id: "qq-history", section: "chat", query: "\u7FA4\u6D88\u606F\u6574\u7406", guideCatId: "qq", guidePurposeId: "organize" },
-  { id: "wechat", section: "chat", query: "\u5FAE\u4FE1", guideCatId: "qq", guidePurposeId: "wechat" },
-  { id: "listen-together", section: "media", query: "\u4E00\u8D77\u542C\u6B4C", guideCatId: "music", guidePurposeId: "together" },
-  { id: "lyrics", section: "media", query: "\u6B4C\u8BCD", guideCatId: "music", guidePurposeId: "lyrics" },
-  { id: "tts", section: "media", query: "\u8BED\u97F3\u5408\u6210", guideCatId: "music", guidePurposeId: "read-aloud" },
-  { id: "diary-memory", section: "daily", query: "\u8BB0\u5FC6 \u65E5\u8BB0" },
-  { id: "tarot", section: "daily", query: "\u5854\u7F57", guideCatId: "schedule", guidePurposeId: "tarot" },
-  { id: "travel-pet", section: "daily", query: "\u684C\u5BA0 \u966A\u4F34" },
-  { id: "rpg", section: "game", query: "\u8DD1\u56E2 \u684C\u6E38", guideCatId: "game", guidePurposeId: "rpg" },
-  { id: "game-buddy", section: "game", query: "\u6E38\u620F \u966A\u73A9", guideCatId: "game", guidePurposeId: "game-buddy" },
-  { id: "image-gen", section: "creative", query: "\u751F\u56FE \u7ED8\u56FE \u521B\u4F5C" },
-  { id: "todo-remind", section: "work", query: "\u65E5\u7A0B \u63D0\u9192", guideCatId: "schedule", guidePurposeId: "remind" },
-  { id: "web-search", section: "work", query: "\u7F51\u9875\u641C\u7D22 \u6D4F\u89C8\u5668", guideCatId: "work", guidePurposeId: "web-search" },
-  { id: "office", section: "work", query: "\u529E\u516C \u6587\u6863", guideCatId: "work", guidePurposeId: "office" },
-  { id: "weather", section: "work", query: "\u5929\u6C14", guideCatId: "schedule", guidePurposeId: "weather" },
-  { id: "provider-model", section: "infra", query: "\u6A21\u578B", guideCatId: "infra", guidePurposeId: "model" },
-  { id: "diagnose", section: "infra", query: "\u8BCA\u65AD \u76D1\u63A7", guideCatId: "infra", guidePurposeId: "diagnose" }
-];
 
 // src/compass/live-market.ts
 var validCount = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-function retainRankingCounts(responses, previous, now) {
-  if (!previous || previous.source !== "host" || previous.generatedAt.slice(0, 10) !== now.toISOString().slice(0, 10)) return;
-  const known = new Map(previous.packages.map((pkg) => [pkg.id, pkg.score]));
-  for (const { hits } of responses) {
-    for (const hit of hits) {
-      const score = known.get(hit.name);
-      if (!score) continue;
-      hit.downloads = {
-        ...hit.downloads,
-        month: validCount(hit.downloads?.month) ? hit.downloads.month : score.downloads ?? void 0,
-        week: validCount(hit.downloads?.week) ? hit.downloads.week : score.weekly ?? void 0
-      };
-    }
-  }
-}
 function npmArchiveFor(name, version2) {
   if (!/^(?:@[a-z0-9][a-z0-9_.-]*\/)?[a-z0-9][a-z0-9_.-]*$/i.test(name) || !/^[0-9][a-z0-9.+-]*$/i.test(version2)) return void 0;
   return `https://registry.npmjs.org/${name}/-/${name.split("/").at(-1)}-${version2}.tgz`;
@@ -1001,7 +785,7 @@ function mergeLiveMarket(responses, enrichment, now) {
   const hits = new Map(responses.flatMap((response) => response.hits).map((hit) => [hit.name, hit]));
   const packages = [...hits.values()].map((hit) => {
     const old = known.get(hit.name);
-    const verified = old?.version === hit.version ? old : void 0;
+    const verified = old?.version === hit.version && (hit.summary?.tools === void 0 || hit.summary.tools === old.context.tools) ? old : void 0;
     const name = hit.displayName ?? hit.name;
     const description = hit.description;
     const tags = hit.tags ?? [];
@@ -1047,6 +831,7 @@ function mergeLiveMarket(responses, enrichment, now) {
         toolTokens: hit.summary?.toolTokens ?? verified?.context.toolTokens,
         envPromptTokens: hit.summary?.envPromptTokens ?? verified?.context.envPromptTokens
       },
+      knowledge: verified?.description === description ? verified.knowledge : void 0,
       tools: verified?.tools ?? null,
       events: verified?.events ?? null,
       fresh,
@@ -2355,8 +2140,8 @@ var EXTRA = {
     compareNoUnique: "\u6682\u65E0\u660E\u663E\u5DEE\u5F02\u7EBF\u7D22",
     ideaPlaceholder: "\u63CF\u8FF0\u4F60\u60F3\u505A\u7684\u6269\u5C55\u6784\u60F3\uFF08\u5982\u300C\u81EA\u52A8\u603B\u7ED3 QQ \u7FA4\u804A\u300D\u300C\u672C\u5730\u5929\u6C14\u63D0\u9192\u300D\u300CSteam \u6E38\u620F\u966A\u4F34\u300D\uFF09\u2026",
     ideaSubmit: "\u626B\u63CF\u91CD\u5408",
-    ideaIntroTitle: "\u5F00\u53D1\u524D\u5148\u626B\u4E00\u773C\u751F\u6001\u8986\u76D6",
-    ideaIntroDesc: "\u8F93\u5165\u4F60\u7684\u529F\u80FD\u60F3\u6CD5\uFF0C\u76F4\u63A5\u6BD4\u5BF9\u5F53\u524D\u5E02\u573A\u5DF2\u516C\u5F00\u7684\u76F8\u4F3C\u6269\u5C55\u4E0E\u5176\u5DE5\u5177\u58F0\u660E\uFF0C\u5FEB\u901F\u627E\u5230\u5DEE\u5F02\u5316\u7A7A\u767D\u3002",
+    ideaIntroTitle: "\u51C6\u5907\u5F00\u53D1\u6269\u5C55\uFF1F\u5148\u770B\u770B\u54EA\u4E9B\u529F\u80FD\u5DF2\u7ECF\u6709\u4EBA\u505A\u4E86",
+    ideaIntroDesc: "\u63A2\u7D22\u5E2E\u4F60\u9009\u6269\u5C55\u3002\u8FD9\u91CC\u7ED9\u5F00\u53D1\u8005\u7528\uFF0C\u9010\u9879\u6BD4\u5BF9\u5DF2\u6709\u5DE5\u5177\u548C\u516C\u5F00\u58F0\u660E\uFF0C\u627E\u51FA\u8FD8\u9700\u6838\u5B9E\u7684\u529F\u80FD\u3002\u672A\u627E\u5230\u58F0\u660E\u4E5F\u53EF\u80FD\u662F\u8D44\u6599\u4E0D\u5168\u3002",
     ideaExamples: ["\u63D0\u9192\u559D\u6C34\u4E0E\u8BFE\u8868\u65E5\u7A0B", "\u4E00\u8D77\u542C\u7F51\u6613\u4E91\u5E76\u770B\u6B4C\u8BCD", "QQ \u7FA4\u6D88\u606F\u6574\u7406\u6458\u8981", "\u67E5\u5929\u6C14\u4E0E\u51FA\u884C\u5EFA\u8BAE"],
     ideaScannedMeta: (scanned, matched) => `\u5DF2\u626B\u63CF ${scanned} \u4E2A\u7D22\u5F15\u6269\u5C55 \xB7 \u547D\u4E2D ${matched} \u4E2A\u76F8\u5173\u9879`,
     ideaToolsPreview: (n) => `\u5DF2\u516C\u5F00 ${n} \u4E2A\u5DE5\u5177`,
@@ -2760,6 +2545,170 @@ function formatOsLabel(compat, s2) {
   return compat.included.length === 1 ? s2.osOnlyPrefix(names) : names;
 }
 
+// src/compass/memory.ts
+function isMemoryExtension(item) {
+  const identity = `${item.id} ${item.name}`;
+  const named2 = /记忆|記憶|memor(?:y|ies)|\b(?:n?mem|memcore|memsearch|tina-mem)\b|海马体|脑区|鱼脑/i.test(identity);
+  if (named2) return true;
+  const tools = item.tools ?? [];
+  return item.tags.includes("memory") && tools.some(
+    (tool) => /\b(?:memory|mem|nmem|brain)_(?:save|search|read|write|delete|get|memory)\b/i.test(tool.name)
+  );
+}
+
+// src/compass/classify.ts
+var OFFICIAL_CATEGORY_TAGS = {
+  chat: ["im", "qq"],
+  game: ["game"],
+  streaming: ["streaming"],
+  companion: ["companion", "memory"],
+  media: ["voice", "video"],
+  creative: ["creative"],
+  web: ["internet", "browser"],
+  computer: ["computer-use", "apps", "real-world"],
+  diagnostics: ["diagnostics"]
+};
+function classifyPackage(pkg) {
+  if (isMemoryExtension(pkg)) return "memory";
+  const tags = new Set(pkg.tags);
+  const hasAny = (list) => list.some((tag) => tags.has(tag));
+  const title = `${pkg.id.replace(/^.*?cortico-(?:world|bot|provider|persona)-/, "")} ${pkg.name}`.toLowerCase();
+  if (pkg.kind === "provider" || pkg.kind === "bot" || hasAny(OFFICIAL_CATEGORY_TAGS.diagnostics) || tags.has("runtime") || /上下文瘦身|world\s*开关|\bshell\b/i.test(title)) {
+    return "infra";
+  }
+  if (hasAny(OFFICIAL_CATEGORY_TAGS.game)) return "game";
+  if (hasAny(OFFICIAL_CATEGORY_TAGS.chat)) return "chat";
+  if (/环游|旅行|鱼生|手账|日记|漂流瓶|纪念|塔罗|占卜|心情|情绪|live2d|装扮|换装|窥屏|看屏幕|看一眼屏幕|随手瞥一眼/.test(title)) {
+    return "daily";
+  }
+  if (hasAny(OFFICIAL_CATEGORY_TAGS.creative)) return "creative";
+  if (/\b(?:browser|surfing)\b|浏览器|网上冲浪/i.test(title) && !/\b(?:bili|bilibili|douyin|video)\b|b站|抖音|视频|陪看/i.test(title)) {
+    return "work";
+  }
+  if (hasAny(OFFICIAL_CATEGORY_TAGS.media) || hasAny(OFFICIAL_CATEGORY_TAGS.streaming) || /\b(?:music|netease|spotify|audio|tts|asr|bili|listening)\b|听歌|点歌|音乐|听搭子|陪听|一起听|语音|音频|b站|直播|弹幕/i.test(title)) {
+    return "media";
+  }
+  if (hasAny(OFFICIAL_CATEGORY_TAGS.web) || hasAny(OFFICIAL_CATEGORY_TAGS.computer) || /\b(?:office|excel|doc|search|browser|weather|calendar|todo|schedule|notes?)\b|办公|文档|搜索|浏览|日程|课表|课程表|记事本|任务板|记账|提醒|天气/i.test(title)) {
+    return "work";
+  }
+  if (hasAny(OFFICIAL_CATEGORY_TAGS.companion)) return "daily";
+  if (pkg.section === "web_work") return "work";
+  if (pkg.section === "infra") return "infra";
+  if (pkg.section === "game") return "game";
+  if (pkg.section === "chat") return "chat";
+  if (pkg.section === "media") return "media";
+  return "daily";
+}
+
+// src/webui/catalog-view.ts
+var CATEGORY_ORDER = [
+  "all",
+  "fresh",
+  "chat",
+  "media",
+  "daily",
+  "game",
+  "creative",
+  "work",
+  "infra",
+  "memory"
+];
+var CATEGORY_META = {
+  all: { icon: "compass", tone: "accent" },
+  fresh: { icon: "sparkle", tone: "amber" },
+  chat: { icon: "chat-circle-dots", tone: "cerulean" },
+  media: { icon: "music-notes", tone: "lavender" },
+  daily: { icon: "sun-horizon", tone: "sakura" },
+  game: { icon: "game-controller", tone: "mint" },
+  creative: { icon: "palette", tone: "coral" },
+  work: { icon: "briefcase", tone: "indigo" },
+  memory: { icon: "sparkle", tone: "teal" },
+  infra: { icon: "gear-six", tone: "slate" }
+};
+var ALL_DESKTOP = ["win32", "darwin", "linux"];
+function resolveOsCompat(item, platform) {
+  if (item.implicitWinOnly) {
+    return {
+      allowed: platform === "unknown" || platform === "win32",
+      restricted: true,
+      included: ["win32"],
+      excluded: ["darwin", "linux"]
+    };
+  }
+  if (!item.os.length) {
+    return {
+      allowed: true,
+      restricted: false,
+      included: null,
+      excluded: []
+    };
+  }
+  const positives = item.os.filter((entry) => !entry.startsWith("!")).filter((entry) => entry === "win32" || entry === "darwin" || entry === "linux");
+  const hasAny = item.os.includes("any");
+  const excluded2 = item.os.filter((entry) => entry.startsWith("!")).map((entry) => entry.slice(1)).filter((entry) => entry === "win32" || entry === "darwin" || entry === "linux");
+  const effective = hasAny || positives.length === 0 ? ALL_DESKTOP.filter((os) => !excluded2.includes(os)) : positives.filter((os) => !excluded2.includes(os));
+  const coversAllDesktop = ALL_DESKTOP.every((os) => effective.includes(os));
+  const allowed = platform === "unknown" || effective.includes(platform);
+  return {
+    allowed,
+    restricted: !coversAllDesktop,
+    included: coversAllDesktop ? null : effective,
+    excluded: excluded2
+  };
+}
+var OFFICIAL_TAG_SPEC = [
+  // Show the most consequential conditions before convenience tags on compact cards.
+  { id: "unsafe", severity: "danger", onCard: true },
+  { id: "unofficial-api", severity: "warn", onCard: true },
+  { id: "high-cost", severity: "warn", onCard: true },
+  { id: "sensitive-data", severity: "warn", onCard: true },
+  { id: "injection-risk", severity: "warn", onCard: true },
+  { id: "requires-key", severity: "neutral", onCard: true },
+  { id: "external-setup", severity: "neutral", onCard: true },
+  { id: "requires-extension", severity: "neutral", onCard: false },
+  { id: "local", severity: "ok", onCard: true },
+  { id: "experimental", severity: "neutral", onCard: false }
+];
+function extractOfficialTags(pkg) {
+  const set = new Set(pkg.tags);
+  return OFFICIAL_TAG_SPEC.filter((spec) => set.has(spec.id));
+}
+function summarizeContext(pkg) {
+  const { chars, tools } = pkg.context;
+  if (chars === null || tools === null) {
+    return { tier: pkg.tags.includes("high-cost") ? "heavy" : null, chars: null, tools: null };
+  }
+  const c = chars ?? 0;
+  const t = tools ?? 0;
+  if (pkg.tags.includes("high-cost") || c > 1500 || t > 10) {
+    return { tier: "heavy", chars, tools };
+  }
+  if (c <= 300 && t <= 3) {
+    return { tier: "light", chars, tools };
+  }
+  return { tier: "medium", chars, tools };
+}
+var CURATED_SCENES = [
+  { id: "qq-chat", section: "chat", query: "QQ \u7FA4", guideCatId: "qq", guidePurposeId: "join" },
+  { id: "qq-history", section: "chat", query: "\u7FA4\u6D88\u606F\u6574\u7406", guideCatId: "qq", guidePurposeId: "organize" },
+  { id: "wechat", section: "chat", query: "\u5FAE\u4FE1", guideCatId: "qq", guidePurposeId: "wechat" },
+  { id: "listen-together", section: "media", query: "\u4E00\u8D77\u542C\u6B4C", guideCatId: "music", guidePurposeId: "together" },
+  { id: "lyrics", section: "media", query: "\u6B4C\u8BCD", guideCatId: "music", guidePurposeId: "lyrics" },
+  { id: "tts", section: "media", query: "\u8BED\u97F3\u5408\u6210", guideCatId: "music", guidePurposeId: "read-aloud" },
+  { id: "diary-memory", section: "daily", query: "\u8BB0\u5FC6 \u65E5\u8BB0" },
+  { id: "tarot", section: "daily", query: "\u5854\u7F57", guideCatId: "schedule", guidePurposeId: "tarot" },
+  { id: "travel-pet", section: "daily", query: "\u684C\u5BA0 \u966A\u4F34" },
+  { id: "rpg", section: "game", query: "\u8DD1\u56E2 \u684C\u6E38", guideCatId: "game", guidePurposeId: "rpg" },
+  { id: "game-buddy", section: "game", query: "\u6E38\u620F \u966A\u73A9", guideCatId: "game", guidePurposeId: "game-buddy" },
+  { id: "image-gen", section: "creative", query: "\u751F\u56FE \u7ED8\u56FE \u521B\u4F5C" },
+  { id: "todo-remind", section: "work", query: "\u65E5\u7A0B \u63D0\u9192", guideCatId: "schedule", guidePurposeId: "remind" },
+  { id: "web-search", section: "work", query: "\u7F51\u9875\u641C\u7D22 \u6D4F\u89C8\u5668", guideCatId: "work", guidePurposeId: "web-search" },
+  { id: "office", section: "work", query: "\u529E\u516C \u6587\u6863", guideCatId: "work", guidePurposeId: "office" },
+  { id: "weather", section: "work", query: "\u5929\u6C14", guideCatId: "schedule", guidePurposeId: "weather" },
+  { id: "provider-model", section: "infra", query: "\u6A21\u578B", guideCatId: "infra", guidePurposeId: "model" },
+  { id: "diagnose", section: "infra", query: "\u8BCA\u65AD \u76D1\u63A7", guideCatId: "infra", guidePurposeId: "diagnose" }
+];
+
 // src/webui/helpers.ts
 function authorOf(item) {
   return (item.metadata?.author ?? item.metadata?.maintainers?.[0] ?? "").trim();
@@ -2981,6 +2930,232 @@ function createCompassServices(ctx2, getCatalog, getPlatform, getStrings2) {
       }
     }
   };
+}
+
+// src/webui/package-icon.ts
+function packageIcon(ctx2, box, item) {
+  const label = item.name.trim().replace(/^cortico-(world|bot|provider)-/i, "");
+  const mark = ctx2.ui.h("span", "un-cmp-mark", label.match(/^[a-z0-9]{1,2}/i)?.[0].toUpperCase() || Array.from(label)[0] || "\u2726");
+  box.append(mark);
+  if (!isSafeHttpsUrl(item.sources.icon)) return;
+  const img = ctx2.ui.h("img", "un-cmp-ext-img");
+  img.alt = "";
+  img.loading = "lazy";
+  img.referrerPolicy = "no-referrer";
+  img.classList.add("un-cmp-icon-pending");
+  img.onload = () => {
+    mark.remove();
+    img.classList.remove("un-cmp-icon-pending");
+    box.classList.add("has-img");
+  };
+  img.onerror = () => img.remove();
+  box.append(img);
+  img.src = item.sources.icon;
+}
+
+// src/webui/mission.ts
+function missionView(ctx2, zh2, query, platform, groups, installed, picks, open) {
+  const { h } = ctx2.ui;
+  const panel = h("div", "un-cmp-mission");
+  let mode = picks.size ? "custom" : "default";
+  const draw = () => {
+    const rows = mission(groups, platform, installed, picks);
+    const count = rows.filter((r) => r.verified).length;
+    const packages = new Map(rows.flatMap((r) => r.selected ? [[r.selected.item.id, r.selected.item]] : []));
+    const top = h("div", "un-cmp-plan-head");
+    top.append(h("strong", null, zh2 ? "\u4EFB\u52A1\u65B9\u6848" : "Task plan"), h("span", null, zh2 ? rows.length + " \u9879\u9700\u6C42 \xB7 " + count + " \u9879\u6709\u76F8\u5173\u58F0\u660E \xB7 " + packages.size + " \u4E2A\u5019\u9009\u5305" : count + " / " + rows.length + " with evidence \xB7 " + packages.size + " packages"));
+    const controls = h("div", "un-cmp-plan-modes");
+    for (const [key2, title] of [["default", zh2 ? ctx2.standalone ? "\u6309\u76F8\u5173\u6027" : "\u4F18\u5148\u5DF2\u6709" : "Default"], ["few", zh2 ? "\u5C3D\u91CF\u5C11\u88C5" : "Fewest additions"], ["light", zh2 ? "\u4F4E\u4E0A\u4E0B\u6587" : "Low context"]]) {
+      const button = h("button", "un-cmp-scene-pill", title);
+      button.type = "button";
+      button.setAttribute("aria-pressed", String(key2 === mode));
+      button.onclick = () => {
+        mode = key2;
+        picks.clear();
+        if (key2 !== "default") for (const [term, id] of assemble(rows, key2, installed)) picks.set(term, id);
+        draw();
+        panel.querySelectorAll(".un-cmp-plan-modes button")[key2 === "default" ? 0 : key2 === "few" ? 1 : 2]?.focus({ preventScroll: true });
+      };
+      controls.append(button);
+    }
+    const costs = [...packages.values()].map(budget);
+    const tokens = costs.reduce((sum, n) => sum + (n ?? 0), 0);
+    const unknown = costs.filter((n) => n === null).length;
+    const metric = h("span", null, (zh2 ? "\u5DE5\u5177\u4E0E\u63D0\u793A\u4F30\u7B97 " : "Tools + prompts \u2248 ") + tokens.toLocaleString() + " tokens" + (unknown ? " + " + unknown + (zh2 ? " \u4E2A\u5305\u672A\u77E5" : " unknown") : ""));
+    controls.append(metric);
+    const list = h("div", "un-cmp-plan-list");
+    rows.forEach(({ term, possible, choices, selected, verified }, i) => {
+      const row = h("div", "un-cmp-plan-step");
+      row.dataset.uncertain = String(!verified);
+      row.append(h("strong", null, String(i + 1).padStart(2, "0") + "\u3000" + term));
+      if (!selected) {
+        row.append(h("p", null, possible ? zh2 ? "\u4E0B\u65B9\u6709\u76F8\u5173\u6761\u76EE\uFF0C\u4F46\u672A\u67E5\u5230\u5145\u5206\u7684\u80FD\u529B\u58F0\u660E\u3002\u5148\u6838\u5B9E\u8FD9\u4E00\u6B65\u3002" : "Related results below lack enough evidence." : zh2 ? "\u6CA1\u6709\u5408\u9002\u7684\u5019\u9009\uFF0C\u8BF7\u786E\u8BA4\u7CFB\u7EDF\u3001\u7B5B\u9009\u6761\u4EF6\u6216\u6362\u4E2A\u8BF4\u6CD5\u3002" : "No suitable candidate. Check filters or rephrase."));
+      } else {
+        const p = selected.item;
+        const select = h("select", "un-cmp-plan-choice");
+        select.setAttribute("aria-label", (zh2 ? "\u66F4\u6362\u5019\u9009 \xB7 " : "Choose \xB7 ") + term);
+        for (const { item } of choices) {
+          const option = h("option", null, item.name === item.id ? item.id : item.name + " \xB7 " + item.id);
+          option.value = item.id;
+          select.append(option);
+        }
+        select.value = p.id;
+        select.onchange = () => {
+          mode = "custom";
+          picks.set(term, select.value);
+          draw();
+          panel.querySelectorAll(".un-cmp-plan-step")[i]?.querySelector("select")?.focus({ preventScroll: true });
+        };
+        const evidence = selected.evidence[0];
+        const status = installed.get(p.id);
+        row.append(select);
+        if (status) row.append(h("b", null, (zh2 ? "\u672C\u673A\u5DF2\u5B89\u88C5\uFF0C\u9700\u6838\u5BF9\u542F\u7528\u72B6\u6001 " : "Installed, check activation ") + status));
+        row.append(h("p", null, verified && evidence ? selected.evidence.map((e) => e.label + " \xB7 " + e.source + "\u300C" + e.excerpt.slice(0, 72) + "\u300D").join(" / ") : (zh2 ? "\u5F85\u786E\u8BA4 \xB7 " : "Unverified \xB7 ") + (selected.missing.join("\u3001") || (zh2 ? "\u53EA\u6709\u540D\u79F0\u6216\u6587\u5B57\u7EBF\u7D22" : "Text match only"))));
+        row.append(h("p", null, (zh2 ? "\u4F7F\u7528\u524D\u6838\u5BF9\u3000" : "Check\u3000") + (conditions(p).join("\u3001") || (zh2 ? "\u67E5\u770B\u4F5C\u8005\u7684\u63A5\u5165\u8BF4\u660E" : "Read setup instructions"))));
+        row.append(ctx2.ui.button(zh2 ? "\u770B\u8BE6\u60C5" : "Details", { size: "sm", onClick: () => open(p) }));
+      }
+      list.append(row);
+    });
+    const footer = h("div", "un-cmp-plan-foot");
+    footer.append(
+      h("span", null, zh2 ? "\u5E02\u573A\u58F0\u660E\u4EC5\u4F9B\u53C2\u8003\u3002\u8BF7\u8BA9\u5927\u80A5\u9C7C\u68C0\u67E5\u5DF2\u6709\u5DE5\u5177\u548C\u7F3A\u53E3\uFF0C\u591A\u4E2A\u6269\u5C55\u80FD\u5426\u914D\u5408\u8FD8\u9700\u9A8C\u8BC1\u3002" : "Check available tools and interoperability with Coo."),
+      ctx2.ui.copyButton(handoff(query, platforms[platform], rows), { size: "sm", label: zh2 ? "\u590D\u5236\u65B9\u6848\u53BB\u95EE Coo" : "Copy for Coo" })
+    );
+    const note = h("small", null, zh2 ? "\u53EA\u5408\u5E76\u6709\u58F0\u660E\u7684\u9700\u6C42\uFF0C\u540C\u4E00\u5305\u53EA\u8BA1\u4E00\u6B21\u3002\u4F4E\u4E0A\u4E0B\u6587\u4F18\u5148\u8D44\u6599\u5B8C\u6574\u7684\u5305\uFF0C\u4F30\u7B97\u4E0D\u4EE3\u8868\u5B9E\u9645\u8D39\u7528\u3002" : "Shared packages count once. Estimates prioritize known sizes and do not represent billing.");
+    panel.replaceChildren(top, ...packages.size ? [controls, note] : [], list, footer);
+  };
+  draw();
+  return panel;
+}
+
+// data/showcase.json
+var showcase_default = {
+  schema: 1,
+  entries: [],
+  hidden: []
+};
+
+// src/compass/showcase.ts
+var MAX_FEED_BYTES = 256 * 1024;
+var FEED_URL = "https://raw.githubusercontent.com/Moyuntong/cortico-world-compass/main/data/showcase.json";
+var SUBMIT_URL = "https://github.com/Moyuntong/cortico-world-compass/issues/new";
+var assets = "https://raw.githubusercontent.com/Pal-AI-Lab/cortico-extensions/main/assets/";
+var safeId = /^(?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]{0,213}$/i;
+var picture = /\.(?:png|jpe?g|webp)$/i;
+var clip = /\.(?:mp4|webm)$/i;
+function officialImages(pkg) {
+  if (!safeId.test(pkg.id) || !Array.isArray(pkg.metadata?.screenshots)) return [];
+  const folders = [pkg.id, encodeURIComponent(pkg.id)].map((name) => assets + name + "/");
+  return [...new Set(pkg.metadata.screenshots.filter((url) => typeof url === "string" && folders.some((folder) => url.startsWith(folder) && /^screenshot-\d+\.(?:png|jpe?g|webp)$/i.test(url.slice(folder.length)))))].slice(0, 12);
+}
+function approvedMedia(raw, kind) {
+  if (typeof raw !== "string" || raw.length > 500 || !/^https:\/\/[^\s\\?#]+$/.test(raw) || /\/\.{1,2}\//.test(raw)) return null;
+  const path = raw.replace(
+    /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/blob\//,
+    "https://raw.githubusercontent.com/$1/"
+  );
+  if (!/^https:\/\/raw\.githubusercontent\.com\/[\w-]+\/[\w.-]+\/[0-9a-f]{40}\/(?:[\p{L}\d._-]+\/)*[\p{L}\d._-]+$/iu.test(path)) return null;
+  return (kind === "image" ? picture : clip).test(path) ? path : null;
+}
+function videoUrl(input) {
+  const media2 = approvedMedia(input, "video");
+  if (media2) return media2;
+  if (typeof input !== "string" || input.length > 500 || /[\s\\]/.test(input)) return null;
+  const bili = input.match(/^https:\/\/(?:(?:www|m)\.)?bilibili\.com\/video\/(BV[\w]{10}|av\d{1,14})\/?(?:[?#].*)?$/);
+  if (bili) return "https://www.bilibili.com/video/" + bili[1] + "/";
+  const yt = input.match(/^https:\/\/(?:(?:(?:www|m)\.)?youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([\w-]{11})\/?(?:[&#?].*)?$/);
+  return yt ? "https://www.youtube.com/watch?v=" + yt[1] : null;
+}
+function object(input, keys) {
+  if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some((k) => !keys.includes(k))) {
+    throw new Error("\u4E0D\u652F\u6301\u7684\u5B57\u6BB5\u6216\u683C\u5F0F / Invalid fields");
+  }
+  return input;
+}
+function field(input, max, label) {
+  if (typeof input !== "string" || !input.trim() || input.length > max || /[<>\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]|https?:\/\//i.test(input)) {
+    throw new Error(label + " \xB7 1\u2013" + max + " \u5B57\u7EAF\u6587\u672C / Plain text only");
+  }
+  return input.trim();
+}
+function packageId(input) {
+  if (typeof input !== "string" || input.length > 214 || !safeId.test(input)) throw new Error("\u8BF7\u9009\u5E02\u573A\u91CC\u7684\u5B8C\u6574\u5305\u540D / Invalid package ID");
+  return input;
+}
+function readSubmission(value) {
+  const row = object(value, ["id", "headline", "summary", "images", "video"]);
+  const id = packageId(row.id);
+  const headline = field(row.headline, 36, "\u6807\u9898 / Headline");
+  const summary = field(row.summary, 160, "\u7B80\u4ECB / Summary");
+  if (!Array.isArray(row.images) || row.images.length > 5) throw new Error("\u6700\u591A 5 \u5F20\u8865\u5145\u56FE\u7247 / Up to 5 images");
+  const images = row.images.map((url, i) => {
+    const clean = approvedMedia(url, "image");
+    if (!clean) throw new Error("\u56FE\u7247 " + (i + 1) + " \xB7 \u8BF7\u4F7F\u7528\u6309 Y \u56FA\u5B9A\u7248\u672C\u7684 GitHub \u56FE\u7247\u94FE\u63A5 / Use a GitHub permalink");
+    return clean;
+  });
+  if (images.length !== new Set(images).size) throw new Error("\u56FE\u7247\u91CD\u590D / Duplicate images");
+  if (row.video === void 0) return { id, headline, summary, images };
+  const video = videoUrl(row.video);
+  if (!video) throw new Error("\u89C6\u9891\u9700\u4F7F\u7528\u54D4\u54E9\u54D4\u54E9\u3001YouTube \u6216\u56FA\u5B9A\u7248\u672C\u7684 MP4 / WebM \u94FE\u63A5 / Invalid video");
+  return { id, headline, summary, images, video };
+}
+function readShowcase(value) {
+  const input = object(value, ["schema", "entries", "hidden"]);
+  if (input.schema !== 1 || !Array.isArray(input.entries) || !Array.isArray(input.hidden) || input.entries.length > 500 || input.hidden.length > 1e3) throw new Error("\u65E0\u6548\u7684\u5C55\u793A\u6E05\u5355 / Invalid manifest");
+  const entries = input.entries.map(readSubmission);
+  const hidden = input.hidden.map(packageId);
+  const ids = entries.map((e) => e.id).concat(hidden);
+  if (new Set(ids).size !== ids.length) throw new Error("\u6BCF\u4E2A\u5305\u53EA\u80FD\u51FA\u73B0\u4E00\u6B21 / Duplicate package");
+  if (new TextEncoder().encode(JSON.stringify(input, null, 2) + "\n").byteLength > MAX_FEED_BYTES) throw new Error("\u5C55\u793A\u6E05\u5355\u8D85\u8FC7 256 KiB");
+  return { schema: 1, entries, hidden };
+}
+function requireListing(entry, packages) {
+  const pkg = packages.find((p) => p.id === entry.id);
+  if (!pkg || retired(pkg)) throw new Error(entry.id + " \xB7 \u672A\u6536\u5F55\u6216\u5DF2\u505C\u7528 / No active listing");
+  if (!entry.images.length && !officialImages(pkg).length && !entry.video) throw new Error(entry.id + " \xB7 \u8BF7\u9644\u56FE\u7247\u6216\u89C6\u9891 / Media required");
+  return pkg;
+}
+var packagedShowcase = readShowcase(showcase_default);
+function exhibits(packages, manifest = packagedShowcase) {
+  const approved = new Map(manifest.entries.map((entry) => [entry.id, entry]));
+  const hidden = new Set(manifest.hidden);
+  const result = [];
+  for (const pkg of packages) {
+    if (retired(pkg) || hidden.has(pkg.id)) continue;
+    const submission = approved.get(pkg.id);
+    const images = [.../* @__PURE__ */ new Set([...submission?.images ?? [], ...officialImages(pkg)])];
+    if (!images.length && !submission?.video) continue;
+    const intro = withoutSupportContacts(pkg.description).split(/\n+|(?<=[。！？])\s+/).map((line) => line.replace(/\s+/g, " ").trim()).find((line) => line.length >= 8 && !/https?:|加群|交流群|\d{7,}|^#/.test(line));
+    result.push({ pkg, submission, images, summary: submission?.summary ?? intro ?? pkg.name });
+  }
+  return result;
+}
+async function fetchShowcase(signal2, fetcher = fetch) {
+  const init = {
+    signal: AbortSignal.any([signal2, AbortSignal.timeout(6500)]),
+    credentials: "omit",
+    referrerPolicy: "no-referrer",
+    cache: "no-cache",
+    redirect: "error"
+  };
+  const res = await fetcher(FEED_URL, init);
+  if (!res.ok || !res.body || Number(res.headers.get("content-length")) > MAX_FEED_BYTES) throw new Error("\u5C55\u793A\u6E05\u5355\u4E0D\u53EF\u7528");
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let text = "", bytes = 0;
+  try {
+    for (; ; ) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.length;
+      if (bytes > MAX_FEED_BYTES) throw new Error("\u5C55\u793A\u6E05\u5355\u8D85\u8FC7 256 KiB");
+      text += decoder.decode(value, { stream: true });
+    }
+    return readShowcase(JSON.parse(text + decoder.decode()));
+  } finally {
+    await reader.cancel().catch(() => {
+    });
+  }
 }
 
 // src/webui/showcase-copy.ts
@@ -3836,10 +4011,10 @@ var RANKING_RETRY_MS = 5 * 6e4;
 function observed(counts, id) {
   return counts && Object.hasOwn(counts, id) && validCount(counts[id]) ? counts[id] : null;
 }
-function assemble(catalog, board, now, primary, alternative, preview, force = false) {
+function assemble2(catalog, board, now, primary, alternative, preview, force = false) {
   const month = board === "hot";
   const date = (time) => new Date(time).toISOString().slice(0, 10);
-  const snapshot = catalog.source === "snapshot" || catalog.source === "official";
+  const snapshot = catalog.source !== "host";
   const sameDay = catalog.generatedAt.slice(0, 10) === date(now);
   const rows = catalog.packages.filter((pkg) => month || isRisingCandidate(pkg, catalog));
   const metric = (pkg) => {
@@ -3847,8 +4022,8 @@ function assemble(catalog, board, now, primary, alternative, preview, force = fa
     return (snapshot || sameDay) && validCount(count) ? count : null;
   };
   const feeds = [
-    { source: "downloads", get: (pkg) => observed(primary, pkg.id) ?? (!snapshot && !force ? metric(pkg) : null) },
-    ...snapshot && !force ? [{ source: "catalog", get: metric }] : [],
+    { source: "downloads", get: (pkg) => observed(primary, pkg.id) },
+    ...!force ? [{ source: "catalog", get: metric }] : [],
     { source: "registry", get: (pkg) => observed(alternative, pkg.id) }
   ];
   const best = feeds.map((feed) => ({ ...feed, coverage: rows.filter((pkg) => feed.get(pkg) !== null).length })).sort((a, b) => b.coverage - a.coverage)[0];
@@ -3869,11 +4044,22 @@ function assemble(catalog, board, now, primary, alternative, preview, force = fa
   return { issue, complete: catalog.packages.length > 0 && best.coverage === rows.length };
 }
 function prepareRankingPreview(catalog, board, now, primary = {}, alternative) {
-  return assemble(catalog, board, now, primary, alternative, true).issue;
+  return assemble2(catalog, board, now, primary, alternative, true).issue;
 }
 function prepareRankingIssue(catalog, board, now, primary, alternative, force = false) {
-  const { issue, complete } = assemble(catalog, board, now, primary, alternative, false, force);
+  const { issue, complete } = assemble2(catalog, board, now, primary, alternative, false, force);
   return complete ? issue : null;
+}
+function rankingDue(now, attempt, issue) {
+  if (attempt && now >= attempt && now - attempt < RANKING_RETRY_MS) return false;
+  return !issue || new Date(issue.publishedAt).toISOString().slice(0, 10) !== new Date(now).toISOString().slice(0, 10) || issue.publishedAt > now || now - issue.publishedAt >= RANKING_INTERVAL_MS;
+}
+function checkedRanking(catalog, board, now, points, rolling) {
+  return prepareRankingIssue(catalog, board, now, points, rolling, true);
+}
+function previewOrder(id) {
+  const metric = (item) => (id === "hot" ? item.score.downloads : item.score.weekly) ?? -1;
+  return (a, b) => metric(b) - metric(a) || a.id.localeCompare(b.id);
 }
 
 // src/webui/memory-warning.ts
@@ -4355,12 +4541,16 @@ var domains = [
     capabilities: ["\u6A21\u578B\u4F9B\u5E94\u5546", "\u4E0A\u4E0B\u6587\u7BA1\u7406", "\u8FD0\u884C\u8BCA\u65AD"]
   }
 ];
+var purposeCache = /* @__PURE__ */ new WeakMap();
 function purposeFacts(pkg) {
+  const cached = purposeCache.get(pkg);
+  if (cached) return cached;
   const facts = /* @__PURE__ */ new Set([
     ...discoveryEvidence(pkg).map((feature) => feature.label),
     ...comparisonEvidence(pkg).features.map((feature) => feature.label)
   ]);
   if (pkg.kind === "provider") facts.add("\u6A21\u578B\u4F9B\u5E94\u5546");
+  purposeCache.set(pkg, facts);
   return facts;
 }
 function domainIncludes(domain, pkg, facts) {
@@ -4573,16 +4763,7 @@ function openCompareDrawer(ctx2, services, packages, callbacks) {
     const iconBox = ctx2.ui.h("div", "un-cmp-matrix-icon");
     const sec = classifyPackage(pkg);
     iconBox.dataset.tone = CATEGORY_META[sec].tone;
-    const fallback = svgIcon(doc, CATEGORY_META[sec].icon, 16);
-    iconBox.append(fallback);
-    if (isSafeHttpsUrl(pkg.sources.icon)) {
-      const img = ctx2.ui.h("img", "un-cmp-ext-img");
-      img.src = pkg.sources.icon;
-      img.alt = "";
-      img.addEventListener("load", () => fallback.remove(), { once: true, signal: signal2 });
-      img.addEventListener("error", () => img.remove(), { once: true, signal: signal2 });
-      iconBox.append(img);
-    }
+    packageIcon(ctx2, iconBox, pkg);
     const nameWrap = ctx2.ui.h("div", "un-cmp-matrix-namewrap");
     const nameBtn = ctx2.ui.h("button", "un-cmp-matrix-name", pkg.name);
     nameBtn.type = "button";
@@ -4791,16 +4972,7 @@ function openExtensionDrawer(ctx2, services, item, callbacks) {
   const iconBox = ctx2.ui.h("div", "un-cmp-drawer-icon");
   iconBox.dataset.tone = secMeta.tone;
   iconBox.setAttribute("aria-hidden", "true");
-  const fallbackIcon = svgIcon(doc, secMeta.icon, 24);
-  iconBox.append(fallbackIcon);
-  if (isSafeHttpsUrl(item.sources.icon)) {
-    const img = ctx2.ui.h("img", "un-cmp-ext-img");
-    img.src = item.sources.icon;
-    img.alt = "";
-    img.addEventListener("load", () => fallbackIcon.remove(), { once: true, signal: signal2 });
-    img.addEventListener("error", () => img.remove(), { once: true, signal: signal2 });
-    iconBox.append(img);
-  }
+  packageIcon(ctx2, iconBox, item);
   const ident = ctx2.ui.h("div", "un-cmp-drawer-ident");
   const idRow = ctx2.ui.h("div", "un-cmp-drawer-idrow");
   idRow.append(
@@ -4918,6 +5090,22 @@ function openExtensionDrawer(ctx2, services, item, callbacks) {
   const { toolTokens, envPromptTokens } = rawPkg?.context ?? {};
   if (toolTokens != null && envPromptTokens != null) {
     wrap.append(ctx2.ui.h("p", "un-cmp-muted", isZh ? "\u5B98\u65B9\u4F30\u7B97 \xB7 \u5DE5\u5177\u5B9A\u4E49 " + toolTokens + " + \u73AF\u5883\u63D0\u793A\u8BCD " + envPromptTokens + " \u2248 " + (toolTokens + envPromptTokens) + " tokens\u3002\u5B9E\u9645\u7528\u91CF\u7531\u5BBF\u4E3B\u548C\u6A21\u578B\u51B3\u5B9A\u3002" : "Estimated \xB7 Tools " + toolTokens + " + environment prompt " + envPromptTokens + " \u2248 " + (toolTokens + envPromptTokens) + " tokens. Actual use varies."));
+  }
+  const k = rawPkg?.knowledge;
+  if (k && k.version === item.version) {
+    const details = ctx2.ui.h("details", "un-cmp-desc");
+    details.append(ctx2.ui.h("summary", "", isZh ? "\u80FD\u529B\u4F9D\u636E\u4E0E\u4F7F\u7528\u524D\u63D0" : "Capabilities and prerequisites"));
+    const note = (text) => details.append(ctx2.ui.h("p", "un-cmp-muted", text));
+    if (rawPkg?.sync && !rawPkg.sync.detail) note(isZh ? "\u5F53\u524D\u7248\u672C\u8BE6\u60C5\u6682\u672A\u6838\u5B9E\uFF0C\u6307\u5357\u9488\u4F1A\u81EA\u52A8\u91CD\u8BD5\u3002" : "Version details pending. Compass will retry automatically.");
+    if (rawPkg?.sync && !rawPkg.sync.docs) note(isZh ? "\u5C1A\u672A\u6838\u5BF9\u5230\u540C\u7248 README\uFF0C\u5DF2\u4FDD\u7559\u5176\u4ED6\u53EF\u7528\u8D44\u6599\u3002" : "No matching README yet. Other verified sources are retained.");
+    if (!k.actions.length && k.overview) note((isZh ? "\u5E02\u573A\u7B80\u4ECB \xB7 " : "Listing \xB7 ") + k.overview);
+    if (k.state === "declared" && !k.actions.length) note(isZh ? "\u5DE5\u5177\u58F0\u660E\u8F83\u957F\uFF0C\u8BF7\u67E5\u9605\u5B8C\u6574\u8BF4\u660E\u3002" : "See full tool declarations.");
+    if (k.state !== "declared") note(k.state === "empty" ? isZh ? "\u8BE5\u7248\u6CA1\u6709\u58F0\u660E\u5DE5\u5177\uFF0C\u4ECD\u53EF\u80FD\u901A\u8FC7\u4E8B\u4EF6\u6216\u754C\u9762\u5DE5\u4F5C\u3002" : "No declared tools. Events or UI may still apply." : isZh ? "\u5DE5\u5177\u58F0\u660E\u5C1A\u672A\u53D6\u5F97\u3002" : "Tool declarations unavailable.");
+    for (const a of k.actions) note(a.tool + " \xB7 " + a.text);
+    if (rawPkg?.events?.length) note((isZh ? "\u58F0\u660E\u4E8B\u4EF6 \xB7 " : "Events \xB7 ") + rawPkg.events.slice(0, 5).join(" / "));
+    for (const hint of k.hints) note((isZh ? "README \u7EBF\u7D22\uFF0C\u7248\u672C\u5F85\u6838\u5B9E" : "Unverified README hint") + " L" + hint.line + " \xB7 " + hint.text);
+    note(isZh ? "\u4F5C\u8005\u58F0\u660E\u4E0D\u80FD\u8BC1\u660E\u5F53\u524D\u5DF2\u542F\u7528\u6216\u80FD\u81EA\u52A8\u8054\u52A8\u3002" : "Declarations do not verify activation or interoperability.");
+    wrap.append(details);
   }
   const subInfo = ctx2.ui.h("div", "un-cmp-drawer-subinfo");
   const authorName = authorOf(item);
@@ -5295,11 +5483,10 @@ function mountCompass(ctx2) {
   const s2 = getPanelStrings(ctx2.language);
   const formatNum = new Intl.NumberFormat(s2.locale);
   const isZh = s2.lang === "zh" || s2.lang === "zh-Hant";
-  const savedMarketKey = `complete-market-v2:${s2.lang}`;
-  let catalog = ctx2.memo.get(savedMarketKey, null);
-  let pkgById = new Map(catalog?.packages.map((pkg) => [pkg.id, pkg]));
-  const issues = ctx2.memo.get(`ranking-issues-v2:${s2.lang}`, {});
-  const attempts = ctx2.memo.get(`ranking-attempts-v2:${s2.lang}`, {});
+  let catalog = null;
+  let pkgById = /* @__PURE__ */ new Map();
+  const issues = ctx2.memo.get(`ranking-issues-v3:${s2.lang}`, {});
+  const attempts = {};
   const refreshingIssues = /* @__PURE__ */ new Set();
   const rankingPreviews = {};
   let hostPlatform = detectPlatform(navigator.userAgent);
@@ -5320,6 +5507,8 @@ function mountCompass(ctx2) {
   let activeCategory = "all";
   let activeSceneId = "";
   let submittedQuery = "";
+  const picks = /* @__PURE__ */ new Map();
+  const installed = /* @__PURE__ */ new Map();
   let submittedIdea = "";
   let editedIdeaRequirements;
   let selectedAuthor = "";
@@ -5383,6 +5572,7 @@ function mountCompass(ctx2) {
           libraryQuery = "";
           void books.load();
         }
+        if (activeTab === "rankings") void refreshRankings();
         selectedAuthor = "";
         returnFromAuthor = null;
         currentPageIdx = 0;
@@ -5482,7 +5672,7 @@ function mountCompass(ctx2) {
   const refreshMarket = ctx2.ui.button(isZh ? "\u5237\u65B0\u5E02\u573A" : "Refresh market", {
     size: "sm",
     onClick: () => {
-      void loadInitial().then(() => refreshRankings());
+      void loadInitial(true).then(() => refreshRankings());
     }
   });
   if (ctx2.standalone !== "file") deckEnv.append(refreshMarket);
@@ -5526,6 +5716,7 @@ function mountCompass(ctx2) {
     modeSeg.setValue("explore");
     activeSceneId = "";
     matchOrder = "relevance";
+    if (submittedQuery !== text) picks.clear();
     submittedQuery = text;
     if (text) activeCategory = "all";
     const target = catalog && queryPlatform(catalog, text);
@@ -5644,7 +5835,7 @@ function mountCompass(ctx2) {
     if (!isDownloadBoard(board) || refreshingIssues.size || refreshing || refreshRanking.disabled) return;
     refreshRanking.disabled = true;
     try {
-      if (!catalog || !marketComplete || board === "rising" && !freshIndex) await loadInitial();
+      if (!catalog || !marketComplete || board === "rising" && !freshIndex) await loadInitial(true);
       await refreshRankings(board);
     } finally {
       if (!signal2.aborted) refreshRanking.disabled = false;
@@ -5656,13 +5847,19 @@ function mountCompass(ctx2) {
   shelfBar.hidden = true;
   const examples = ctx2.ui.h("div", "un-cmp-examples");
   examples.hidden = true;
-  for (const text of isZh ? ["\u63A5\u5165\u5FAE\u4FE1\u548C QQ", "\u628A\u7FA4\u8BED\u97F3\u8F6C\u6210\u6587\u5B57", "\u542C\u6B4C\u548C\u67E5\u5929\u6C14"] : ["WeChat and QQ", "Speech to text", "Weather"]) {
+  for (const text of isZh ? ["\u63A5\u5165\u5FAE\u4FE1\u548C QQ", "QQ \u7FA4\u804A\u548C\u8BED\u97F3\u8F6C\u5199", "\u542C\u6B4C\u548C\u67E5\u5929\u6C14"] : ["WeChat and QQ", "Speech to text", "Weather"]) {
     const sample = ctx2.ui.h("button", "un-cmp-scene-pill", text);
     sample.type = "button";
     sample.addEventListener("click", () => submitPrimaryInput(text), { signal: signal2 });
     examples.append(sample);
   }
-  deck.append(deckTop, searchCapsule, examples, categoryBar, rankingBar, rankingActions, shelfBar, sceneBar, marketStatus);
+  const goal = ctx2.ui.h("div", "un-cmp-goal");
+  goal.append(
+    ctx2.ui.h("strong", null, isZh ? "\u60F3\u8BA9\u5927\u80A5\u9C7C\u505A\u4EC0\u4E48\uFF1F" : "What should Coo do?"),
+    ctx2.ui.h("span", null, isZh ? "\u8BF4\u51FA\u76EE\u6807\uFF0C\u770B\u770B\u8981\u7528\u54EA\u4E9B\u6269\u5C55\u3001\u8FD8\u7F3A\u4EC0\u4E48\u3002\u4E5F\u53EF\u4EE5\u76F4\u63A5\u5728\u804A\u5929\u91CC\u95EE Coo\u3002" : "Build a task plan or ask Coo in chat.")
+  );
+  goal.hidden = true;
+  deck.append(deckTop, goal, searchCapsule, examples, categoryBar, rankingBar, rankingActions, shelfBar, sceneBar, marketStatus);
   const subBar = ctx2.ui.h("div", "un-cmp-subbar");
   subBar.hidden = true;
   const metaBar = ctx2.ui.h("div", "un-cmp-metabar");
@@ -6035,20 +6232,7 @@ function mountCompass(ctx2) {
     const iconWrap = ctx2.ui.h("div", "un-cmp-card-icon");
     iconWrap.dataset.tone = secMeta.tone;
     iconWrap.setAttribute("aria-hidden", "true");
-    const fallback = svgIcon(doc, secMeta.icon, 20);
-    iconWrap.append(fallback);
-    if (isSafeHttpsUrl(item.sources.icon)) {
-      const img = ctx2.ui.h("img", "un-cmp-ext-img");
-      img.src = item.sources.icon;
-      img.alt = "";
-      img.loading = "lazy";
-      img.addEventListener("load", () => {
-        fallback.remove();
-        iconWrap.classList.add("has-img");
-      }, { once: true, signal: signal2 });
-      img.addEventListener("error", () => img.remove(), { once: true, signal: signal2 });
-      iconWrap.append(img);
-    }
+    packageIcon(ctx2, iconWrap, item);
     const body = ctx2.ui.h("div", "un-cmp-card-body");
     const headRow = ctx2.ui.h("div", "un-cmp-card-head");
     const titleGroup = ctx2.ui.h("div", "un-cmp-card-titlegroup");
@@ -6584,16 +6768,16 @@ function mountCompass(ctx2) {
       };
       if (!isDownloadBoard(activeRanking)) {
         const pool = getFilteredPackages();
-        const picks = activeRanking === "picks";
-        const rows = picks ? curated(pool).map(({ pkg, rank: rank2, reason }) => ({ ...receipt(pkg, selectedPlatform), rank: rank2, curatorNote: reason })) : lightest(pool).map(({ pkg, rank: rank2, tokens }) => ({
+        const picks2 = activeRanking === "picks";
+        const rows = picks2 ? curated(pool).map(({ pkg, rank: rank2, reason }) => ({ ...receipt(pkg, selectedPlatform), rank: rank2, curatorNote: reason })) : lightest(pool).map(({ pkg, rank: rank2, tokens }) => ({
           ...receipt(pkg, selectedPlatform),
           rank: rank2,
           metricMain: "\u2248 " + formatNum.format(tokens) + " tokens"
         }));
         const ids = matches(pool);
         const visible2 = ids ? rows.filter((row) => ids.has(row.id)) : rows;
-        contentArea.append(ctx2.ui.h("p", "un-cmp-desc un-cmp-rule", picks ? ls.picksRule : ls.lightRule));
-        if (picks && !authorPicks.length) {
+        contentArea.append(ctx2.ui.h("p", "un-cmp-desc un-cmp-rule", picks2 ? ls.picksRule : ls.lightRule));
+        if (picks2 && !authorPicks.length) {
           const empty = ctx2.ui.h("div", "un-cmp-curator-empty");
           empty.append(svgIcon(doc, "compass", 28), ctx2.ui.h("strong", null, ls.emptyPicks));
           contentArea.append(empty);
@@ -6612,14 +6796,15 @@ function mountCompass(ctx2) {
         const rising = activeRanking === "rising";
         const candidates = preview.catalog.packages.filter(
           (pkg) => (!compatibleOnly || resolveOsCompat(pkg, selectedPlatform).allowed) && (!officialOnly || pkg.score.official || pkg.score.certified)
-        ).sort((a, b) => a.id.localeCompare(b.id));
+        );
+        candidates.sort(previewOrder(activeRanking));
         const countOf = (pkg) => rising ? pkg.score.weekly : pkg.score.downloads;
         const observed2 = candidates.filter((pkg) => countOf(pkg) !== null);
         const fetching = refreshingIssues.has(activeRanking);
         const note = fetching ? isZh ? "\u6B63\u5728\u8865\u53D6\u4E0B\u8F7D\u7EDF\u8BA1\u3002" : "Fetching download statistics." : rising && !freshIndex ? isZh ? "\u5B98\u65B9\u9996\u53D1\u7D22\u5F15\u5C1A\u672A\u53D6\u9F50\u3002" : "The official first-release index is incomplete." : isZh ? "\u5B8C\u6574\u699C\u5355\u5C1A\u672A\u5C31\u7EEA\u3002" : "The complete ranking is not ready.";
         contentArea.append(
           ctx2.ui.h("p", "un-cmp-muted", note),
-          ctx2.ui.h("p", "un-cmp-muted", isZh ? `\u5F53\u524D\u5019\u9009 ${candidates.length} \u9879 \xB7 \u53D6\u5F97\u4E0B\u8F7D\u7EDF\u8BA1 ${observed2.length} \u9879 \xB7 \u9884\u89C8\u4E0D\u6807\u540D\u6B21` : `${candidates.length} candidates \xB7 ${observed2.length} with download data \xB7 unranked preview`)
+          ctx2.ui.h("p", "un-cmp-muted", isZh ? `\u5F53\u524D\u5019\u9009 ${candidates.length} \u9879 \xB7 \u53D6\u5F97\u4E0B\u8F7D\u7EDF\u8BA1 ${observed2.length} \u9879 \xB7 \u6309\u5DF2\u77E5\u4E0B\u8F7D\u91CF\u9884\u89C8\uFF0C\u7F3A\u6570\u7F6E\u540E\uFF0C\u4E0D\u6807\u540D\u6B21` : `${candidates.length} candidates \xB7 ${observed2.length} with download data \xB7 unranked preview`)
         );
         if (preview.source === "registry") contentArea.append(ctx2.ui.h("p", "un-cmp-muted", isZh ? "\u9884\u89C8\u6570\u636E\u6765\u6E90\uFF1Anpm \u641C\u7D22\u7684\u6EDA\u52A8\u4E0B\u8F7D\u7EDF\u8BA1\u3002" : "Preview source: rolling download counts from npm search."));
         if (!candidates.length) {
@@ -6760,6 +6945,19 @@ function mountCompass(ctx2) {
         desc: s2.searchPageSub(total)
       });
       const grouped = groups.length > 1;
+      const tasks = taskGroups(groups);
+      if (grouped || tasks.some((g) => g.hits.some((hit) => hit.evidence.length))) {
+        contentArea.append(missionView(
+          ctx2,
+          isZh,
+          submittedQuery,
+          selectedPlatform,
+          tasks,
+          installed,
+          picks,
+          (p) => openDrawerFor(receipt(p, selectedPlatform))
+        ));
+      }
       const shortcuts = ctx2.ui.h("nav", "un-cmp-needs-nav");
       shortcuts.setAttribute("aria-label", isZh ? "\u8DF3\u5230\u5BF9\u5E94\u9700\u6C42" : "Jump to a need");
       renderMetaBar(grouped ? [shortcuts] : [], [makeMatchSortSelect(), makePageSizeSelect()]);
@@ -6849,6 +7047,27 @@ function mountCompass(ctx2) {
       return;
     }
     renderSubBar(null);
+    if (activeCategory === "all" && isZh) {
+      const example = "QQ \u7FA4\u804A\u548C\u8BED\u97F3\u8F6C\u5199";
+      const groups = searchCatalogGroups(filteredCatalog, example, { platform: selectedPlatform, compatibleOnly: true });
+      const rows = mission(groups, selectedPlatform, installed, /* @__PURE__ */ new Map());
+      if (rows.length === 2 && rows.every((row) => row.verified)) {
+        const preview = ctx2.ui.h("div", "un-cmp-plan-preview");
+        const text = ctx2.ui.h("div");
+        text.append(ctx2.ui.h("small", null, "\u8BD5\u7B97\u4E00\u4EF6\u4E8B"), ctx2.ui.h("strong", null, "\u6211\u60F3\u628A QQ \u7FA4\u91CC\u7684\u8BED\u97F3\u8F6C\u6210\u6587\u5B57"));
+        preview.append(text);
+        for (const mode of ["few", "light"]) {
+          const bundle = new Set(assemble(rows, mode, installed).values());
+          const costs = [...bundle].map((id) => budget(pkgById.get(id)));
+          const tokens = costs.includes(null) ? "\u4F30\u7B97\u4E0D\u5168" : "\u7EA6 " + formatNum.format(costs.reduce((a, b) => a + (b ?? 0), 0)) + " tokens";
+          const metric = ctx2.ui.h("div");
+          metric.append(ctx2.ui.h("small", null, mode === "few" ? "\u5C3D\u91CF\u5C11\u88C5" : "\u4F4E\u4E0A\u4E0B\u6587"), ctx2.ui.h("strong", null, bundle.size + " \u4E2A\u5305 \xB7 " + tokens));
+          preview.append(metric);
+        }
+        preview.append(ctx2.ui.button("\u770B\u770B\u600E\u4E48\u642D", { size: "sm", onClick: () => submitPrimaryInput(example) }));
+        contentArea.append(preview);
+      }
+    }
     const updatedDate = new Date(catalog.generatedAt);
     if (activeCategory === "fresh") {
       const dateOf = (pkg) => Math.max(...pkg.fresh.map((f) => Date.parse(f.date)));
@@ -6898,6 +7117,7 @@ function mountCompass(ctx2) {
     rankingBar.hidden = activeTab !== "rankings";
     rankingActions.hidden = rankingBar.hidden || !isDownloadBoard(activeRanking) || !!ctx2.standalone;
     examples.hidden = activeTab !== "explore" || !!selectedAuthor || !!submittedQuery || activeCategory !== "all";
+    goal.hidden = examples.hidden;
     shelfBar.hidden = activeTab !== "library";
     updateBadge();
     for (const { id, button } of rankingTabs) button.setAttribute("aria-pressed", String(id === activeRanking));
@@ -6905,7 +7125,8 @@ function mountCompass(ctx2) {
     renderContentOnly();
     renderCompareTray();
   }
-  const bundled = ctx2.invoke("snapshot", ["enhanced-catalog.json"]).catch(() => null);
+  const snapshot = () => ctx2.invoke("snapshot", ["enhanced-catalog.json"]).catch(() => null);
+  const bundled = ctx2.standalone ? snapshot() : ctx2.invoke("market-view", ["peek"]).then((view) => view.catalog).catch(snapshot);
   const detected = ctx2.invoke("platform").catch(() => hostPlatform);
   let freshIndex = false;
   let marketComplete = false;
@@ -6915,30 +7136,19 @@ function mountCompass(ctx2) {
     for (let i = compareIds.length - 1; i >= 0; i--) if (!pkgById.has(compareIds[i])) compareIds.splice(i, 1);
     for (const id of ["hot", "rising"]) {
       delete rankingPreviews[id];
-      if (next.source !== "host") {
+      if (ctx2.standalone && next.source !== "host") {
         const saved = prepareRankingIssue(next, id, Date.now(), {});
         if (saved && (!issues[id] || saved.publishedAt > issues[id].publishedAt)) issues[id] = saved;
       }
     }
     updateBadge();
   };
-  const loadInitial = async () => {
+  const loadInitial = async (force = false) => {
     if (refreshing || signal2.aborted) return;
-    if (books.loaded) void books.load();
+    if (books.loaded && force) void books.load();
     refreshing = true;
     refreshMarket.disabled = true;
-    marketStatus.textContent = isZh ? "\u6B63\u5728\u8BFB\u53D6\u5E02\u573A\u2026" : "Reading marketplace\u2026";
-    const readCategory = async (kind) => {
-      const response = await fetch(`/api/extensions/search?kind=${kind}`, {
-        signal: AbortSignal.any([signal2, AbortSignal.timeout(45e3)]),
-        cache: "no-store",
-        headers: { "x-cortico-language": ctx2.language }
-      });
-      if (!response.ok) throw new Error(`market ${response.status}`);
-      const data = await response.json();
-      if (!Array.isArray(data.hits) || data.partial) throw new Error("incomplete market");
-      return { ...data, hits: data.hits.map((hit) => ({ ...hit, kind })) };
-    };
+    if (force || !catalog) marketStatus.textContent = isZh ? "\u6B63\u5728\u8BFB\u53D6\u5E02\u573A\u2026" : "Reading marketplace\u2026";
     try {
       if (ctx2.standalone) {
         const base = await bundled;
@@ -6950,46 +7160,30 @@ function mountCompass(ctx2) {
           renderAll();
           return;
         }
-        const latest2 = await readOfficialCatalog(base, AbortSignal.any([signal2, AbortSignal.timeout(1e4)]));
+        const latest = await readOfficialCatalog(base, AbortSignal.any([signal2, AbortSignal.timeout(1e4)]));
         if (signal2.aborted) return;
-        adopt(latest2);
+        adopt(latest);
         freshIndex = true;
-        marketStatus.textContent = (isZh ? "\u5B98\u65B9\u76EE\u5F55 \xB7 " : "Official catalog \xB7 ") + s2.sectionPageSub(latest2.packages.length) + " \xB7 " + new Date(latest2.generatedAt).toLocaleString(s2.locale);
+        marketStatus.textContent = (isZh ? "\u5B98\u65B9\u76EE\u5F55 \xB7 " : "Official catalog \xB7 ") + s2.sectionPageSub(latest.packages.length) + " \xB7 " + new Date(latest.generatedAt).toLocaleString(s2.locale);
         if (activeTab !== "idea" || !submittedIdea) renderAll();
         return;
       }
-      const responses = await Promise.all(["world", "provider", "bot"].map(async (kind) => {
-        try {
-          return await readCategory(kind);
-        } catch {
-          if (signal2.aborted) return null;
-          return readCategory(kind).catch(() => null);
-        }
-      }));
+      const view = await ctx2.invoke(
+        "market-view",
+        [force ? "force" : "check", catalog?.revision ?? catalog?.generatedAt]
+      );
       if (signal2.aborted) return;
-      if (responses.some((row) => row === null)) throw new Error("incomplete market");
-      const complete = responses.filter((row) => row !== null);
-      const [host, extra] = await Promise.all([detected, bundled]);
-      if (signal2.aborted) return;
-      hostPlatform = host;
-      if (!platformChosen) {
-        selectedPlatform = hostPlatform;
-        platformSelect.value = selectedPlatform;
-      }
-      const now = /* @__PURE__ */ new Date();
-      retainRankingCounts(complete, catalog, now);
-      if (!complete[0]?.hits.length || complete.some((row) => row.index?.error)) throw new Error("incomplete market");
-      const latest = mergeLiveMarket(complete, extra, now);
-      adopt(latest);
-      ctx2.memo.set(savedMarketKey, latest);
-      marketComplete = true;
-      freshIndex = complete.every((row) => row.index && !row.index.error && !row.index.stale);
-      const timestamp = now.toLocaleTimeString(s2.locale);
-      marketStatus.textContent = isZh ? `\u5E02\u573A\u83B7\u53D6\u4E8E ${timestamp} \xB7 \u5171 ${latest.universe} \u4E2A\u6269\u5C55${freshIndex ? "" : " \xB7 \u5B98\u65B9\u7D22\u5F15\u53EF\u80FD\u843D\u540E"}` : `Market fetched at ${timestamp} \xB7 ${latest.universe} extensions${freshIndex ? "" : " \xB7 Official index may lag"}`;
+      if (view.catalog) adopt(view.catalog);
+      if (!catalog) throw new Error("empty catalog");
+      freshIndex = view.fresh;
+      marketComplete = view.fresh;
+      const timestamp = new Date(catalog.generatedAt).toLocaleString(s2.locale);
+      marketStatus.textContent = (isZh ? freshIndex ? "\u5E02\u573A\u6838\u9A8C\u4E8E " : "\u6CBF\u7528\u4E0A\u6B21\u76EE\u5F55 \xB7 " : freshIndex ? "Verified " : "Saved catalog \xB7 ") + timestamp + " \xB7 " + s2.sectionPageSub(catalog.packages.length);
+      if (!view.catalog) return;
       if (activeTab !== "idea" || !submittedIdea || !contentArea.querySelector(".un-cmp-verdict")) renderAll();
     } catch {
       if (signal2.aborted) return;
-      marketComplete = false;
+      marketComplete = freshIndex = false;
       if (!catalog) {
         const fallback = await bundled;
         if (signal2.aborted) return;
@@ -7013,41 +7207,40 @@ function mountCompass(ctx2) {
     if (ctx2.standalone || !source || !marketComplete || signal2.aborted || refreshing || refreshingIssues.size) return;
     const now = Date.now();
     const indexComplete = freshIndex;
-    const due = manual ? [manual] : ["hot", "rising"].filter((id) => now - (attempts[id] ?? 0) >= (issues[id] && issues[id].publishedAt >= (attempts[id] ?? 0) ? RANKING_INTERVAL_MS : RANKING_RETRY_MS) && (id === "hot" || indexComplete || !issues.rising));
+    const due = manual ? [manual] : ["hot", "rising"].filter((id) => rankingDue(now, attempts[id], issues[id]) && (id === "hot" || indexComplete || !issues.rising));
     let fallback;
     if (!due.length) return;
     refreshRanking.disabled = true;
     await Promise.all(due.map(async (id) => {
       attempts[id] = now;
-      ctx2.memo.set(`ranking-attempts-v2:${s2.lang}`, attempts);
       refreshingIssues.add(id);
       if (activeTab === "rankings") renderContentOnly();
       try {
         const window2 = id === "hot" ? "month" : "week";
-        const sameDay = source.generatedAt.slice(0, 10) === new Date(now).toISOString().slice(0, 10);
-        const missing = source.packages.filter((pkg) => (id === "hot" || isRisingCandidate(pkg, source)) && (manual || !sameDay || (id === "hot" ? pkg.score.downloads : pkg.score.weekly) === null)).map((pkg) => pkg.id);
+        const missing = source.packages.filter((pkg) => id === "hot" || isRisingCandidate(pkg, source)).map((pkg) => pkg.id);
         const counts = /* @__PURE__ */ Object.create(null);
         for (let i = 0; i < missing.length && !signal2.aborted; i += 1e3) {
-          const result = await ctx2.invoke("ranking-downloads", [missing.slice(i, i + 1e3), window2, Boolean(manual)]).catch(() => null);
+          const result = await ctx2.invoke("ranking-downloads", [missing.slice(i, i + 1e3), window2, true]).catch(() => null);
           if (result?.counts) Object.assign(counts, result.counts);
           if (result?.rateLimited) break;
         }
         if (signal2.aborted || source !== catalog || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10) !== new Date(now).toISOString().slice(0, 10)) return;
         const canPublish = id === "hot" || indexComplete;
-        let issue = canPublish ? prepareRankingIssue(source, id, now, counts, void 0, !!manual) : null;
+        let issue = canPublish ? checkedRanking(source, id, now, counts) : null;
         if (!issue) {
           fallback ??= ctx2.invoke("registry-ranking").catch(() => null);
           const alternate = await fallback;
           if (signal2.aborted) return;
           if (source !== catalog || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10) !== new Date(now).toISOString().slice(0, 10)) return;
-          if (canPublish) issue = prepareRankingIssue(source, id, now, counts, alternate?.[window2], !!manual);
+          if (canPublish) issue = checkedRanking(source, id, now, counts, alternate?.[window2]);
           if (!issue) rankingPreviews[id] = prepareRankingPreview(source, id, now, counts, alternate?.[window2]);
         }
         if (issue) {
           issues[id] = issue;
-          ctx2.memo.set(`ranking-issues-v2:${s2.lang}`, issues);
+          ctx2.memo.set(`ranking-issues-v3:${s2.lang}`, issues);
         }
       } finally {
+        if (source !== catalog || new Date(now).toISOString().slice(0, 10) !== (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)) delete attempts[id];
         refreshingIssues.delete(id);
         if (!signal2.aborted && !refreshingIssues.size) refreshRanking.disabled = false;
         if (!signal2.aborted && activeTab === "rankings") renderContentOnly();
@@ -7055,15 +7248,29 @@ function mountCompass(ctx2) {
     }));
   }
   const marketTimer = doc.defaultView?.setInterval(() => {
-    if (ctx2.standalone !== "file" && doc.visibilityState === "visible") void loadInitial();
+    if (ctx2.standalone && ctx2.standalone !== "file" && doc.visibilityState === "visible") void loadInitial();
   }, 30 * 6e4);
+  doc.addEventListener("visibilitychange", () => {
+    if (!ctx2.standalone && doc.visibilityState === "visible") void loadInitial().then(() => refreshRankings());
+  }, { signal: signal2 });
   const rankingTimer = doc.defaultView?.setInterval(() => {
-    if (doc.visibilityState === "visible") void refreshRankings();
+    if (doc.visibilityState !== "visible" || ctx2.standalone) return;
+    if (!ctx2.standalone) void loadInitial().then(() => refreshRankings());
+    else void refreshRankings();
   }, 6e4);
   signal2.addEventListener("abort", () => {
     doc.defaultView?.clearInterval(marketTimer);
     doc.defaultView?.clearInterval(rankingTimer);
   }, { once: true });
+  if (!ctx2.standalone) void fetch("/api/extensions", { signal: signal2, cache: "no-store" }).then((r) => r.ok ? r.json() : null).then((data) => {
+    if (signal2.aborted || !Array.isArray(data?.extensions)) return;
+    for (const item of data.extensions) {
+      if (item?.state !== "removed" && typeof item?.name === "string" && typeof item.installedVersion === "string")
+        installed.set(item.name, item.installedVersion);
+    }
+    if (activeTab === "explore" && !selectedAuthor && catalog) renderContentOnly();
+  }).catch(() => {
+  });
   void books.load();
   if (catalog) renderAll();
   void detected.then((platform) => {
@@ -7075,7 +7282,7 @@ function mountCompass(ctx2) {
   void bundled.then((base) => {
     if (!base || catalog || signal2.aborted) return;
     adopt(base);
-    marketStatus.textContent = (isZh ? "\u6B63\u5728\u5237\u65B0 \xB7 \u5185\u7F6E\u76EE\u5F55 " : "Refreshing \xB7 bundled catalog ") + new Date(base.generatedAt).toLocaleString(s2.locale);
+    marketStatus.textContent = (isZh ? "\u6B63\u5728\u5237\u65B0 \xB7 \u672C\u5730\u76EE\u5F55 " : "Refreshing \xB7 saved catalog ") + new Date(base.generatedAt).toLocaleString(s2.locale);
     renderAll();
   });
   void loadInitial().then(() => refreshRankings());
