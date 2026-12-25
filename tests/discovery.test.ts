@@ -139,7 +139,10 @@ test('model access is distinct from extensions that happen to use a model intern
   }
   assert.equal(ids('我要查 DeepSeek 余额')[0][0], 'cortico-world-deepseek-usage');
   const camera = search('我要接摄像头')[0].hits;
-  assert.ok(camera.some(hit => hit.item.id === 'cortico-world-camera' && retired(hit.item)));
+  const older={...catalog,packages:catalog.packages.filter(p=>p.id!=='cortico-world-camera-observer')};
+  assert.ok(searchCatalogGroups(older,'我要接摄像头',mac)[0].hits.some(hit=>hit.item.id==='cortico-world-camera' && retired(hit.item)));
+  assert.equal(camera[0]?.item.id,'cortico-world-camera-observer');
+  assert.equal(answer('我要接摄像头').needs[0].candidates[0]?.id,'cortico-world-camera-observer');
   assert.ok(camera.every(hit => /摄像头|摄像机|webcam/i.test(hit.item.description)));
   assert.ok(answer('我要接摄像头').needs[0].candidates.every(p => p.id !== 'cortico-world-camera'));
   assert.ok(search('接入 Ollama')[0].hits.every(hit => hit.item.kind === 'provider'));

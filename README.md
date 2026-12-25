@@ -1,6 +1,6 @@
 # 扩展指南针 · Cortico World Compass
 
-用一句话找 Cortico 扩展，查看用途与接入条件，按包名在市场里找到同一个条目。适用于 Cortico World API 6。本发布包版本为 `0.1.27`。
+用一句话找 Cortico 扩展，查看用途与接入条件，按包名在市场里找到同一个条目。适用于 Cortico World API 6。本发布包版本为 `0.1.28`。
 
 [网页版](https://moyuntong.github.io/cortico-world-compass/) · [版本记录](CHANGELOG.md) · [开发者指南](docs/extension-author-guide.md)
 

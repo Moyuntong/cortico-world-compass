@@ -21,7 +21,7 @@ const discoveryRules: [string, RegExp, RegExp?][] = [
   ['游戏陪伴与助手', /游戏陪伴|游戏助手|游戏陪玩|陪(?:你|我)玩游戏|game assistant/i],
   ['记忆管理', /记忆管理|记忆检索|memory_(?:search|save|read)/i],
   ['天气查询', /天气预报|查询天气|实时天气|weather_(?:forecast|now)/i, /天气|带伞|气温|会下雨|下雨吗|天气预报|\bweather\b/i],
-  ['塔罗占卜', /塔罗占卜|韦特塔罗|tarot_draw/i, /塔罗|\btarot\b|(?:每日|每天|今天).{0,8}抽.{0,4}(?:一张)?牌/i],
+  ['塔罗占卜', /塔罗占卜|韦特塔罗|韦特牌|tarot_draw/i, /塔罗|\btarot\b|(?:每日|每天|今天).{0,8}抽.{0,4}(?:一张)?牌/i],
   ['文档与表格', /文档处理|办公文档|电子表格|(?:excel|office)_(?:read|write)/i],
   ['上下文管理', /上下文压缩|上下文优化|context_(?:compact|compress)/i],
   ['运行诊断', /运行诊断|诊断工具|运行状态检查|\bdiagnostic/i],

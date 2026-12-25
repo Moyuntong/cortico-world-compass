@@ -1,7 +1,10 @@
+import {listingTitles} from '../compass/names.ts';
 import { mergeLiveMarket, npmArchiveFor, type MarketResponse } from './live-market.ts';
 import type { Catalog, Package } from './types.ts';
 import type { Index, OfficialCatalog } from '../indexer/sources.ts';
 
+// Explicit refresh can finish on slow connections without blocking chat.
+export const marketTimeout=(force:boolean)=>force?45_000:10_000;
 export const MARKET = 'https://raw.githubusercontent.com/Pal-AI-Lab/cortico-extensions/main';
 
 // Fetch two public files, never the operator's query, library, credentials, or installed package list.
@@ -54,6 +57,7 @@ export async function readOfficialCatalog(base: Catalog, signal: AbortSignal, fe
   for (const pkg of result.packages) {
     pkg.score.window = null;
     const listing = catalog.packages[pkg.id];
+    pkg.titles=listingTitles(listing);
     if (listing.deprecated && !pkg.signals.some(s => s.label === '已弃用')) {
       pkg.signals.push({ label: '已弃用', evidence: String(listing.deprecated), penalty: 0 });
     }
@@ -65,7 +69,7 @@ export async function readOfficialCatalog(base: Catalog, signal: AbortSignal, fe
   return result;
 }
 
-// Stale-while-revalidate keeps tool latency independent of upstream availability.
+// Background refresh keeps the last complete catalog readable while a request is in flight.
 // Concurrent lookups and the update watcher share one fetch. Retry failures after five minutes.
 export function createMarketCache(base: Catalog, signal: AbortSignal, fetcher = fetch, clock = Date.now,
   store?: { initial:Catalog; save:(catalog:Catalog)=>Promise<void>;
@@ -73,6 +77,21 @@ export function createMarketCache(base: Catalog, signal: AbortSignal, fetcher = 
   let current = store?.initial ?? base;
   let next = 0;
   let lastReadOk = false;
+  let retryMissAt = 0;
+  const fresh=()=>lastReadOk && clock()<next;
+  // Share the startup fetch. Bound chat latency even when raw GitHub is slow.
+  async function lookup(miss:boolean){
+    const force=miss && clock()>=retryMissAt;
+    if(force)retryMissAt=clock()+60_000;
+    const job=refresh(force,false);
+    if(pending){
+      let timer:ReturnType<typeof setTimeout>|undefined;
+      try{
+        await Promise.race([job,new Promise<void>(resolve=>{timer=setTimeout(resolve,2000)})]);
+      }finally{clearTimeout(timer)}
+    }
+    return {catalog:current,fresh:fresh()};
+  }
   let pending: Promise<Catalog> | undefined;
   let writing=Promise.resolve();
   function save(value:Catalog){
@@ -98,10 +117,10 @@ export function createMarketCache(base: Catalog, signal: AbortSignal, fetcher = 
       await save(current);
     }).catch(()=>{}).finally(()=>{if(worker===job)worker=undefined});
   }
-  function refresh(force = false): Promise<Catalog> {
+  function refresh(force = false, extended = force): Promise<Catalog> {
     if (pending) return pending;
     if (signal.aborted || (!force && clock() < next)) return Promise.resolve(current);
-    pending = readOfficialCatalog(base, AbortSignal.any([signal, AbortSignal.timeout(10_000)]), fetcher, new Date(clock()))
+    pending = readOfficialCatalog(base, AbortSignal.any([signal, AbortSignal.timeout(marketTimeout(extended))]), fetcher, new Date(clock()))
       .then(async catalog => {
         lastReadOk = !signal.aborted;
         if (lastReadOk) {
@@ -127,6 +146,7 @@ export function createMarketCache(base: Catalog, signal: AbortSignal, fetcher = 
           await save(current);
           supplement();
         }
+        retryMissAt=clock()+60_000;
         next = clock() + 6 * 3_600_000;
         return current;
       }, () => {
@@ -137,15 +157,15 @@ export function createMarketCache(base: Catalog, signal: AbortSignal, fetcher = 
     return pending;
   }
   return {
-    refresh,
+    refresh, lookup,
     async tick(){ await refresh(); supplement(); },
     async view(mode:unknown, known?:unknown) {
       if (mode!=='peek') await refresh(mode==='force');
-      return { catalog:known===(current.revision??current.generatedAt) ? null : current, fresh:lastReadOk, asOf:current.generatedAt };
+      return { catalog:known===(current.revision??current.generatedAt) ? null : current, fresh:fresh(), asOf:current.generatedAt };
     },
     get() { void refresh(); return current; },
     async forUpdates() {
-      const catalog = await refresh(true);
+      const catalog = await refresh(true,false);
       return !signal.aborted && lastReadOk ? catalog : null;
     },
   };

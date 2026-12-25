@@ -1,3 +1,4 @@
+import {listingTitles} from '../compass/names.ts';
 import { registryArchive } from './releases.ts';
 import { qqRole, qqTopic, withoutSupportContacts } from '../compass/evidence.ts';
 import { satisfies, valid, validRange } from 'semver';
@@ -109,7 +110,7 @@ export function enhance(id: string, item: Listed, index: Index, sticky: string[]
   }
   const archive = registryArchive(version?.dist?.tarball);
   return {
-    id, name, description, descriptionLanguage, version: item.version, kind: item.kind, section, group,
+    id, name, titles:listingTitles(item), description, descriptionLanguage, version: item.version, kind: item.kind, section, group,
     topics: matched.map(topic => topic[0]), tags, os, implicitWinOnly: osEvidence !== null, osEvidence,
     context, setup, tools, metadata: {
       author: item.author, maintainers: item.maintainers, license: item.license, created: first,

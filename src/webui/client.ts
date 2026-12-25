@@ -6,7 +6,8 @@ import { createLibraryUI } from './library.ts';
 import { libraryShelves } from '../compass/library.ts';
 import { curated, lightest, authorPicks } from '../compass/collections.ts';
 import { planNeeds, searchRestrictions, wantsLight } from '../compass/intent.ts';
-import { readOfficialCatalog } from '../compass/official.ts';
+import { namedQuery } from '../compass/names.ts';
+import { marketTimeout, readOfficialCatalog } from '../compass/official.ts';
 import type { CompassContext } from './context.ts';
 import { checkedRanking, previewOrder, rankingDue, prepareRankingIssue, prepareRankingPreview, type RankingIssue } from '../compass/ranking-issue.ts';
 import type { RegistryRanking } from '../world/registry-ranking.ts';
@@ -144,6 +145,7 @@ export function mountCompass(ctx: CompassContext): void {
   let activeCategory: CategoryKey = 'all';
   let activeSceneId = '';
   let submittedQuery = '';
+  let nextMissCheck=0;
   const picks = new Map<string,string>();
   const installed = new Map<string,string>();
   let submittedIdea = '';
@@ -398,6 +400,11 @@ export function mountCompass(ctx: CompassContext): void {
     }
     syncSearchBarMode();
     renderAll();
+    if(text && ctx.standalone!=='file' && !refreshing && Date.now()>=nextMissCheck &&
+      contentArea.querySelector('.un-cmp-empty')){
+      nextMissCheck=Date.now()+60_000;
+      void loadInitial(true);
+    }
   };
 
   const searchInput = ctx.ui.input({
@@ -1345,6 +1352,9 @@ export function mountCompass(ctx: CompassContext): void {
 
   function renderEmptyWithRecovery(message: string): void {
     const box = ctx.ui.h('div', 'un-cmp-empty');
+    if(submittedQuery && !freshIndex)message+=isZh
+      ? ' · 当前目录可能已过期，未命中不代表市场没有。'
+      : ' · This catalog may be outdated. New listings may be missing.';
     box.append(ctx.ui.placeholder(message));
     const acts = ctx.ui.h('div', 'un-cmp-empty-acts');
     if (compatibleOnly) {
@@ -1731,7 +1741,11 @@ export function mountCompass(ctx: CompassContext): void {
         }
         return;
       }
-      const groups = searchCatalogGroups(filteredCatalog, submittedQuery, { platform: selectedPlatform, compatibleOnly: false }, plan);
+      const named=namedQuery(catalog.packages,submittedQuery);
+      const targets=named?.item?[named.item]:named?.alternatives??[];
+      const groups = searchCatalogGroups(filteredCatalog, submittedQuery, { platform: selectedPlatform, compatibleOnly: false },
+        targets.length ? {needs:targets.map(p=>({query:submittedQuery,term:p.id})),omitted:0} : plan);
+      if(named && !targets.length)for(const group of groups)group.hits=[];
       const total = new Set(groups.flatMap(group => group.hits.map(hit => hit.item.id))).size;
       renderSubBar({
         backLabel: s.backHome,
@@ -1739,6 +1753,10 @@ export function mountCompass(ctx: CompassContext): void {
         title: s.searchPageTitle(submittedQuery),
         desc: s.searchPageSub(total),
       });
+      if(named?.ambiguous && total)contentArea.append(ctx.ui.h('p','un-cmp-muted',
+        isZh?'名称相同，请核对完整包名。':'Multiple listings share this name. Check their package IDs.'));
+      if(named?.approximate && total)contentArea.append(ctx.ui.h('p','un-cmp-muted',
+        isZh?'近似名称，请核对完整包名。':'Similar name. Check the full package ID.'));
       const grouped = groups.length > 1;
       const tasks = taskGroups(groups);
       if (grouped || tasks.some(g => g.hits.some(hit => hit.evidence.length))) {
@@ -1966,7 +1984,7 @@ export function mountCompass(ctx: CompassContext): void {
           renderAll();
           return;
         }
-        const latest = await readOfficialCatalog(base, AbortSignal.any([signal, AbortSignal.timeout(10_000)]));
+        const latest = await readOfficialCatalog(base, AbortSignal.any([signal, AbortSignal.timeout(marketTimeout(force))]));
         if (signal.aborted) return;
         adopt(latest);
         freshIndex = true;

@@ -9,7 +9,7 @@ const atoms = (s: string) => key(s).match(/[\p{Script=Han}]{2,}|[a-z0-9]{2,}/gu)
 const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('zh', { granularity: 'word' }) : undefined;
 
 function document(item: Package) {
-  const names = [item.id, item.name, item.id.split('/').at(-1)!].map(normalized);
+  const names = [item.id, item.name, ...(item.titles??[]), item.id.split('/').at(-1)!].map(normalized);
   const keywords = item.metadata?.keywords ?? [];
   const metadata = normalized([...item.tags, ...keywords, item.metadata?.author ?? '', ...(item.metadata?.maintainers ?? [])].join(' '));
   const body = normalized([withoutSupportContacts(item.description), ...(item.tools ?? []).map(t => t.name + ' ' + t.description),

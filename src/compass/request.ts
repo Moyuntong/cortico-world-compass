@@ -1,6 +1,7 @@
+import {namedQuery} from './names.ts';
 import {declarations,tokens} from './capabilities.ts';
 import {key,catalogIndex} from './catalog-index.ts';
-import {compatibility,retired,queryPlatform} from './search.ts';
+import {compatibility,retired,queryPlatform,retrievalSubject,viewingSite} from './search.ts';
 import {searchRestrictions,excludedTerms,isPackageId,planNeeds} from './intent.ts';
 import {excludedBy} from './facets.ts';
 import {installation,stepStatus,type TaskContext} from './completion.ts';
@@ -11,7 +12,7 @@ import type {Catalog,Package,Platform} from './types.ts';
 // These are entry controls, not product or capability categories.
 // This runs only when Coo has already proposed a call. Never subscribe to chat.
 const address=/^扩展指南针(?:[，,:：。！!\s]+|$)/u;
-const invitation=/^(?:(?:请|麻烦|你|帮我|给我|能不能|可以|我想|我需要|想|想要)\s*){0,4}(?:找|挑|搜|查|推荐|有没有|有没|有哪|有能)[^。！？\n]*?(?:扩展|插件)/u;
+const invitation=/^(?:(?:那|再|请|麻烦|你|帮我|给我|能不能|可以|我想|我需要|想|想要)\s*){0,4}(?:找|挑|搜|查|推荐|有没有|有没|有哪|有能)[^。！？\n]*?(?:扩展|插件)/u;
 type Input=Record<string,unknown>&TaskContext;
 const skip={action:'skip',needs:[],instruction:'本次没有查询，不能说没找到。继续原对话。'};
 const clarify=(question:string)=>({action:'clarify',question,needs:[],instruction:'只问这一题。按回答用原需求和原文片段续查，确认目标用 goal，必需用 must，背景用 background，去掉 uncertain。不确定就 direct=true，不重复问，取消就停。'});
@@ -123,6 +124,53 @@ export function request(source:Catalog|(()=>Catalog),query:string,host:Platform,
   // Allow broad category queries (brief) to enter purpose/route clarification even when the model supplies a generic goal.
   const qTokens=tokens(q);
   const independent=Array.isArray(args.needs)&&args.needs.length>1&&args.needs.every(x=>typeof x==='string'&&(q.includes(x)||[...tokens(x)].some(t=>qTokens.has(t))));
+  const no={action:'unverified',asOf:cat.generatedAt,needs:[],instruction:'当前索引证据不足，不代表市场没有。没有订阅或安装。'};
+  if(!background.length&&!independent&&!args.purpose&&!args.route){
+    const denied=excludedTerms(cat,q);
+    if(denied.length && !parts.length)return serialize({...skip,asOf:cat.generatedAt});
+    const match=namedQuery(cat.packages,q);
+    if(match){
+      const {item,subject:phrase,prefix,constraints}=match;
+      // Repeating the subject in must adds no constraint. In particular it
+      // must not turn a broad category into a confirmed package selection.
+      const limits=[...constraints,...must.filter(term=>key(term)!==match.name)];
+      const boundary=[prefix,...limits].join('，');
+      const requested=queryPlatform(cat,boundary);
+      const os=requested==='unknown'?host:requested;
+      if(match.alternatives.length && !denied.length && limits.every(x=>searchRestrictions(x).length>0)){
+        const rules=searchRestrictions(boundary);
+        const candidates=match.alternatives.filter(p=>!retired(p)&&compatibility(p,os).allowed&&rules.every(rule=>rule.pass(p)))
+          .slice(0,3).map(({id,name})=>({id,name:name.slice(0,100)}));
+        if(candidates.length)return serialize({...no,action:'review',nameLookup:true,reason:'ambiguous',
+          needs:[{need:match.name,candidates}],instruction:'有多款同名扩展。仅列出可选包名，标签筛选不能证明符合所有条件，配置仍须核实。请用户确认完整包名后重新查询，不要代选。'});
+      }
+      if(!item)return serialize({...no,reason:match.ambiguous?'ambiguous':'unknown',
+        instruction:match.ambiguous?'名称对应多款，请用户给出完整包名。':'当前目录未核实这个名称。请确认拼写或完整包名，不要改推无关扩展或断言不存在。'});
+      if(retired(item))return serialize({...no,reason:'retired',listing:item.name.slice(0,100),
+        instruction:'目录有同名条目，但已弃用或被替代。说明状态，不推荐安装。'});
+      const support=compatibility(item,os);
+      if(!support.allowed)return serialize({...no,reason:'platform',listing:item.name.slice(0,100),
+        platform:os,declared:item.os.slice(0,8),instruction:'目录有此扩展，但系统不适配。说明目标系统及支持范围，不推荐安装。'});
+      if((denied.length && excludedBy(denied)(item)) || !searchRestrictions(boundary).every(r=>r.pass(item)))
+        return serialize({...no,reason:'restriction',instruction:'目录有此扩展，已按用户限制排除，不推荐安装。'});
+      if(!limits.length&&!prefix&&!match.approximate&&match.name.length<=3&&
+        !/叫|是哪个/u.test(phrase)){
+        const category=dialogue(cat,match.name,host,{gap:false});
+        if(JSON.parse(category).action==='ask')return category;
+      }
+      if(!ix.titles.has(key(q)) || limits.length || prefix){
+        const result=JSON.parse(dialogue(cat,item.id,os,{...args,needs:undefined,gap:false}));
+        if((match.approximate || limits.length) && result.action==='answer'){
+          result.action='review';
+          result.nameLookup=true;
+          if(match.approximate)result.approximate=true;
+          result.instruction=(match.approximate?'名称仅近似，只问是否此项，不引导安装。':'')+
+            '仅按名称定位。逐项核对原文中的硬条件，证据不足时明确说未核实，不承诺满足或代装。';
+        }
+        return serialize(result);
+      }
+    }
+  }
   if(!must.length&&!background.length&&(identity||args.purpose||args.route||brief||(!goal&&independent)||independent)){
     const legacy=dialogue(cat,subject,host,{...args,needs:independent?args.needs:undefined,gap:false});
     if(identity||independent||args.purpose||args.route||JSON.parse(legacy).action==='ask')return legacy;
@@ -132,17 +180,18 @@ export function request(source:Catalog|(()=>Catalog),query:string,host:Platform,
   if(!focus)return serialize(clarify('去掉这些背景后，你希望扩展做什么？'));
   const state=stepStatus(focus,args);
   if(state)return serialize({action:state==='ready'?'reuse':'repair',needs:[],instruction:'先核对现有能力和配置，不重复安装。'});
-  const no={action:'unverified',asOf:cat.generatedAt,needs:[],instruction:'当前索引证据不足，不代表市场没有。没有订阅或安装。'};
   const boundary=[q,...must].join('，');
   // The original and an optional reformulation are independent retrieval views.
   // Conditions can refine ranking, but cannot establish the task by themselves.
   const raw=must.reduce((s,c)=>s.replace(c,' '),body).trim()||body;
   const original=typeof args.original==='string'?args.original.replace(address,'').trim():body;
-  const views=[...new Set([original,body,raw,focus].filter(Boolean))];
+  const subjectText=retrievalSubject(body);
+  const site=subjectText&&viewingSite(subjectText);
+  const views=subjectText?[subjectText]:[...new Set([original,body,raw,focus].filter(Boolean))];
   const lists=views.map(v=>shortlist(cat,host,v,must,q));
   // Give the original, including its title/character evidence, as much influence
   // as all correlated rewrites together. The latter are not independent votes.
-  lists.unshift(shortlist(cat,host,original,must,q,true));
+  lists.unshift(shortlist(cat,host,subjectText||original,must,q,true));
   type Hit=ReturnType<typeof shortlist>[number];
   const joint=new Map<string,{h:Hit;weight:number}>();
   for(const [index,list] of lists.entries()){
@@ -153,10 +202,25 @@ export function request(source:Catalog|(()=>Catalog),query:string,host:Platform,
     }
   }
   const ranked=[...joint.values()].sort((a,b)=>b.weight-a.weight||a.h.unknown.length-b.h.unknown.length);
+  const terms=subjectText?[...tokens(subjectText)]:[];
+  if(subjectText){
+    const compact=key(subjectText).replace(/\s/g,'');
+    const affinity=(p:Package)=>{
+      const title=key(p.name).replace(/\s/g,'');
+      if(title===compact)return 2;
+      return site && title.length>=2 && compact.includes(title)?1:0;
+    };
+    ranked.sort((a,b)=>affinity(b.h.item)-affinity(a.h.item));
+  }
   const labels=[...tokens(body+' '+focus+' '+must.join(' '))];
   const candidates=[];
   for(const {h} of ranked){
     const {item,os,statements}=h;
+    if(site && !site(item))continue;
+    // A lone bigram from a long task (e.g. a drink in a usage example)
+    // is not a useful lead even when individual characters overlap.
+    if(terms.length && !site && !statements.some(r=>
+      terms.filter(t=>r.terms.has(t)).length >= (terms.length>=4?2:1)))continue;
     if(goal && !statements.some(r=>[...tokens(goal)].some(t=>r.terms.has(t))))continue;
     if(!statements.some(r=>[...tokens(body)].some(t=>r.terms.has(t))))continue;
     // Greedily cover distinct requested fragments using citations from this version only.

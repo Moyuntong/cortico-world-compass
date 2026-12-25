@@ -17,7 +17,7 @@ import type { WorldDefinition } from 'cortico/world.ts';
 import type { ToolDef } from 'cortico/core/types.ts';
 import type { WebUiBadge } from 'cortico/web/shared/webui-protocol.ts';
 import { conversations } from '../compass/continuation.ts';
-import { chatReceipt } from '../compass/chat.ts';
+import { chatReceipt, MAX_RECEIPT_CHARS } from '../compass/chat.ts';
 import { detectPlatform } from '../compass/search.ts';
 import { platforms, type Catalog, type Platform } from '../compass/types.ts';
 import { resolveLang } from '../web/strings.ts';
@@ -199,13 +199,39 @@ const definition: WorldDefinition<Library & { enabled: boolean; notifyUpdates: b
           return { text: 'query 需要 1–1000 个字符。', failed: true };
         }
         if (!catalog) return { text: '增强索引尚未加载。', failed: true };
-        if (tool.name === 'compass_recommend') return {text:sessions.run(()=>market?.get() ?? catalog!,queryText,platform,{...args,sessionRole:call?.role??"",local:versions?.()},catalog.generatedAt)};
-        return { text: chatReceipt(market?.get() ?? catalog, tool.name, queryText, platform, args.compatibleOnly !== false,
+        const fields={...args,sessionRole:call?.role??'',local:versions?.()};
+        const run=(data:Catalog,session=sessions)=>tool.name==='compass_recommend'
+          ? session.run(data,queryText,platform,fields,data.generatedAt)
+          : chatReceipt(data, tool.name, queryText, platform, args.compatibleOnly !== false,
           Array.isArray(args.needs) ? args.needs : undefined, args.gap === true, false, {}, {
             proposedId: typeof args.proposedId === 'string' ? args.proposedId : undefined,
             proposedDescription: typeof args.proposedDescription === 'string' ? args.proposedDescription : undefined,
             proposedTools: Array.isArray(args.proposedTools) ? args.proposedTools : undefined,
-          }) };
+          });
+        if(!market)return {text:run(catalog)};
+        // Preview first turns in isolation. Never consume a resume token twice.
+        const initial=market.get();
+        const preview=args.resume===undefined?JSON.parse(run(initial,conversations())):undefined;
+        if(preview && ['skip','invalid','clarify'].includes(preview.action))return {text:run(initial)};
+        const miss=preview?.action==='unverified'||preview?.action==='partial'||preview?.approximate||
+          preview?.needs?.some((n:{candidates:unknown[]})=>!n.candidates.length);
+        const view=await market.lookup(!!miss);
+        const text=run(view.catalog);
+        if(view.fresh)return {text};
+        const reply=JSON.parse(text);
+        if(['skip','invalid','clarify'].includes(reply.action))return {text};
+        reply.marketWarning='沿用缓存，未实时核验。按命中项回复，可能遗漏新上架或撤回项，勿断言不存在。';
+        if(JSON.stringify(reply).length>MAX_RECEIPT_CHARS)delete reply.evidence;
+        if(JSON.stringify(reply).length>MAX_RECEIPT_CHARS){
+          reply.marketWarning='目录可能过期，请刷新。';
+          for(const group of reply.needs??[]){
+            if(JSON.stringify(reply).length<=MAX_RECEIPT_CHARS)break;
+            for(const candidate of group.candidates)delete candidate.summary;
+          }
+        }
+        if(JSON.stringify(reply).length>MAX_RECEIPT_CHARS)
+          return {text:JSON.stringify({action:'unverified',needs:[],instruction:reply.marketWarning})};
+        return {text:JSON.stringify(reply)};
       },
     }));
     const { summary: _summary, ...openTool } = openDeclaration;

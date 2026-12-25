@@ -18,6 +18,7 @@ export type Knowledge = {
   hints:{kind:'claim'|'condition';line:number;text:string}[];
 };
 export type Package = {
+  titles?:string[];
   sync?:{detail:boolean;docs:boolean;failures:number;retryAt:number};
   knowledge?:Knowledge;
   id: string; name: string; description: string; descriptionLanguage?: string; version: string; kind: string;

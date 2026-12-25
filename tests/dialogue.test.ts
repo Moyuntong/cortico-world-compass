@@ -44,7 +44,13 @@ test('World returns one question per turn, with interleaved requests isolated',a
     } else {
       assert.ok(voice.action==='ask' || voice.action==='answer');
     }
-    assert.deepEqual(ids(await call({purpose:'QQ 群消息整理'})),['cortico-world-qq-digest']);
+    // The digest was available in the 0.1.27 snapshot. Its publisher has since retired it.
+    const digest=data.packages.find(p=>p.id==='cortico-world-qq-digest');
+    const messages=await call({purpose:'QQ 群消息整理'});
+    if(digest?.signals.some(s=>s.label==='已弃用')){
+      assert.equal(messages.action,'unverified');
+      assert.deepEqual(ids(messages),[]);
+    }else assert.deepEqual(ids(messages),['cortico-world-qq-digest']);
     assert.ok(second.options.includes('OneBot 桥接'));
     for (const route of second.options) {
       assert.deepEqual(ids(await call({purpose:'QQ 群聊接入',route})),[route==='OneBot 桥接'?'cortico-world-qq':'cortico-world-qqbot-feibi']);

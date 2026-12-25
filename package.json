@@ -1,6 +1,6 @@
 {
   "name": "cortico-world-compass",
-  "version": "0.1.27",
+  "version": "0.1.28",
   "description": "用自然语言找 Cortico 扩展，浏览演示、收藏关注、对比与查重",
   "type": "module",
   "main": "./src/world/index.ts",
@@ -36,7 +36,7 @@
     "overlay/main.swift",
     "overlay/compass-overlay-macos",
     "overlay/windows",
-    "dist/webui-101541bc2e6b.js",
+    "dist/webui-843aee0d30ca.js",
     "dist/webui-6a1ca6be6b2f.css"
   ],
   "cortico": {
@@ -57,7 +57,7 @@
         "description": "Find Cortico extensions in chat, preview demos, compare, save and follow updates."
       }
     },
-    "webUiClient": "dist/webui-101541bc2e6b.js",
+    "webUiClient": "dist/webui-843aee0d30ca.js",
     "webUiStyle": "dist/webui-6a1ca6be6b2f.css"
   },
   "scripts": {

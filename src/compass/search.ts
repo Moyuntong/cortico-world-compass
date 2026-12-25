@@ -116,7 +116,7 @@ export function searchCatalogMatches(catalog: Catalog, query: string, options: O
     const missing = required.filter(label => !(qualified && label === access) && !evidence.some(feature => feature.label === label));
     const domain = domains.some(label => label === item.group);
     const score = terms.reduce((sum, term) => {
-      const field = names.some(name => name.includes(term)) ? 5 : metadata.includes(term) ? 3 : body.includes(term) ? 1 : 0;
+      const field = names.includes(term) ? 6 : names.some(name => name.includes(term)) ? 5 : metadata.includes(term) ? 3 : body.includes(term) ? 1 : 0;
       return sum + field * (weights.get(term) ?? 0);
     }, 0);
     if (!identity && !evidence.length && !score && !mentionsGame && !modelSearch) return [];
@@ -162,10 +162,48 @@ export function queryPlatform(catalog: Catalog, query: string): Platform {
   return detectPlatform(q);
 }
 
+// Keep the complete input for platform and policy checks. Only the positive
+// subject contributes to relevance. Do not merge independent requests.
+export function retrievalSubject(query:string) {
+  const clauses=query.split(/[，,；;。]+/u).map(x=>x.trim()).filter(Boolean);
+  const positive=clauses.map(clause=>{
+    let text=clause;
+    for(const rule of searchRestrictions(clause)){
+      text=text.replace(rule.pattern,'').trim();
+    }
+    return text===clause?text:text.replace(/(?:并且|也|还|并)?[。？！!?]*$/u,'').trim();
+  }).filter(x=>x && !/^(?:市场里?|市场上)(?:有吗|有没有)[？?]?$/u.test(x));
+  if(positive.length!==1)return;
+  const text=positive[0];
+  const category=text.match(/^(?:换成|改查|改找|换查|找|帮我找)?(.{2,80}?)类(?:的)?(?:扩展|插件)[呢吗吧？?]*$/u);
+  if(category)return category[1].trim();
+  const stripped=text.replace(/^(?:我想|我需要|想要|想)?(?:在\s*(?:mac(?:os)?|windows|linux|win32)\s*上)?\s*/i,'')
+    .replace(/^(?:请)?(?:帮我|给我)?(?:找|推荐|搜)(?:一个|一款|个)?能?/u,'')
+    .replace(/的(?:扩展|插件)[吗呢？?]*$/u,'').trim();
+  if(!stripped || /^(?:不|别|排除|无需)/u.test(stripped))return;
+  if(searchRestrictions(query).length || viewingSite(stripped))return stripped;
+}
+
+// A site and a viewing action refer to the same task. A mention in a list
+// of integrations does not by itself establish support for that site.
+export function viewingSite(subject:string){
+  const site=subject.match(/^(?:陪看|陪(?:我|你|着)?看)\s*(B\s*站|哔哩哔哩|bilibili|youtube|twitch)(?:的?视频)?[吗呢？?]*$/i)?.[1];
+  if(!site)return;
+  const domain=/^(?:B\s*站|哔哩哔哩|bilibili)$/i.test(site)?/b\s*站|哔哩哔哩|bilibili/i:new RegExp('\\b'+site+'\\b','i');
+  return (item:Package)=>evidenceFor(item).some(f=>f.label==='视频陪看') &&
+    (domain.test(item.name+' '+item.description)||item.tools?.some(t=>domain.test(t.description)));
+}
+
 export function searchCatalogGroups(catalog: Catalog, query: string, options: Options, plan = planNeeds(catalog, query)) {
   const light = wantsLight(query);
   const rules = searchRestrictions(query);
   const pool = rules.length ? { ...catalog, packages: catalog.packages.filter(item => rules.every(rule => rule.pass(item))) } : catalog;
+  const subject=retrievalSubject(query);
+  const site=subject&&viewingSite(subject);
+  if(site && !plan.needs.some(n=>isPackageId(n.term))){
+    const hits=searchCatalogMatches(pool,subject,options).filter(h=>site(h.item)&&!retired(h.item));
+    return [{query,term:subject,hits}];
+  }
   return plan.needs.map(({ query: clause, term }) => {
     const hits = searchCatalogMatches(pool, term, options);
     // A keyword-only mention inside another extension is not proof of an integration.
@@ -247,6 +285,11 @@ export function compareCandidates(items: Package[], platform: Platform) {
 }
 
 export function checkIdea(catalog: Catalog, query: string, platform: Platform, limit = Infinity, editedRequirements?: readonly string[]) {
+  // A vocative or a request to check for duplicates is not part of the idea.
+  const idea=query.replace(/^扩展指南针[，,:：。！!\s]+/u,'')
+    .replace(/[，,。]\s*(?:请|帮我|请帮我)?(?:查查|看看|查一下|搜一下)?(?:市场里?|市场上)?(?:有没有人在做|有人做过吗|有没有类似的(?:扩展|插件)?|有类似的吗|帮我查重|查重)[。？?]*$/u,'')
+    .replace(/^(?:我想|我打算|我准备|想)(?:开发|做|写)(?:一个|一款|个)?(?:能|可以)?(.+?)的(?:插件|扩展)[。？?]*$/u,'$1').trim();
+  if(idea)query=idea;
   const needle = normalized(query);
   const overview = !editedRequirements && /^(?:qq(?:\s*群(?:聊)?)?|onebot|napcat)$/i.test(needle);
   const requirements = editedRequirements ? [...editedRequirements] : overview ? [] : requestedEvidence(needle);

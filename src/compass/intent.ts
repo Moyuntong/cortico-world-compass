@@ -25,9 +25,9 @@ function filler(text: string) {
 const idPattern = /^(?:@[\w.-]+\/)?(?:cortico|coopani|coopanion|coo)-(?:world|bot|provider|persona)-[\w.-]+$/i;
 const restrictions = [
   { pattern: /(?:只要|只找|只看|仅限|必须是)官方(?:的|扩展|插件)?|(?:不要|不用|排除|不想用|不接受)第三方(?!(?:的)?(?:协议|接口|API))(?:的)?(?:扩展|插件)?/i, label: '仅官方', pass: (p: Package) => p.score.official },
-  { pattern: /(?:不要|不能用|不用|排除|不想用|不接受)(?:走|使用)?(?:非官方(?:协议|接口|API)?|第三方(?:的)?(?:协议|接口|API))/i, label: '排除非官方协议标签', pass: (p: Package) => !p.tags.includes('unofficial-api') },
-  { pattern: /(?:不要|不能用|不用|排除|不想用|不接受)高权限/i, label: '排除高权限标签', pass: (p: Package) => !p.tags.includes('unsafe') },
-  { pattern: /(?:不要|不用|无需|不想|不需要)(?:配置|提供|填|用)?\s*(?:api\s*key|密钥)/i, label: '排除已标明需密钥的扩展', pass: (p: Package) => !p.tags.includes('requires-key') && !p.setup.some(row => /密钥/.test(row.label)) },
+  { pattern: /(?:不要|别推荐|不能用|不用|排除|不想用|不接受)(?:走|使用)?(?:非官方(?:协议|接口|API)?|第三方(?:的)?(?:协议|接口|API))/i, label: '排除非官方协议标签', pass: (p: Package) => !p.tags.includes('unofficial-api') },
+  { pattern: /(?:不要|别推荐|不能用|不用|排除|不想用|不接受)高权限/i, label: '排除高权限标签', pass: (p: Package) => !p.tags.includes('unsafe') },
+  { pattern: /(?:不要|别推荐|不用|无需|不想|不需要)(?:配置|提供|填|用)?\s*(?:api\s*key|密钥)/i, label: '排除已标明需密钥的扩展', pass: (p: Package) => !p.tags.includes('requires-key') && !p.setup.some(row => /密钥/.test(row.label)) },
 ];
 export function searchRestrictions(query: string) {
   return restrictions.filter(rule => rule.pattern.test(query));
@@ -45,7 +45,7 @@ export function wantsLight(query: string) { return light.test(query); }
 // registration here. Stop stripping as soon as the remaining text names a listing.
 type Index = ReturnType<typeof catalogIndex>;
 const leading = /^(?:(?:麻烦|如果|请问|请|可不可以|能不能|有没有|如何|怎么|可以|能否|能|帮忙|帮我|给我|推荐|介绍|查一下|找一下|搜一下|搜索|找|安装|装|一个|一款|一下|想要|想让|想用|想|我有|我希望|我|只想|同时|需要|希望|要|让|大肥鱼?|桌宠|机器人|接入|接到|接上|接通|对接|连接|接|连|绑定|支持|使用|用|在|比较|对比|个|的)|(?:coo|please|i want|to|connect|integrate|with|add)\b)\s*/i;
-const trailing = /\s*(?:都(?:能|可以)?用|也想(?:接入)?|也要|的?(?:插件|扩展|拓展)|登录|登陆|(?:里(?:面)?|上|来)?(?:[和跟与](?:我|大肥鱼?|桌宠|coo))?(?:聊天|(?:收发|发送|发)消息)|上|里|的|吗|吧|呢|一下|的?\s*(?:api\s*key|大?模型))$/i;
+const trailing = /\s*(?:(?:这个|这款|那个)(?:插件|扩展)|都(?:能|可以)?用|也想(?:接入)?|也要|的?(?:插件|扩展|拓展)|登录|登陆|(?:里(?:面)?|上|来)?(?:[和跟与](?:我|大肥鱼?|桌宠|coo))?(?:聊天|(?:收发|发送|发)消息)|上|里|的|吗|吧|呢|一下|的?\s*(?:api\s*key|大?模型))$/i;
 const excluded = /^(?:我)?(?:不要|不用|排除|不想|不需要|不接入|别推荐|不要推荐)\s*(?:接入|连接|用)?\s*/;
 const named = (index: Index, text: string) => index.titles.has(key(text)) || index.ids.has(key(text)) || isPackageId(text);
 const recognized = (index: Index, text: string) => named(index, text) || index.identities.has(key(text)) || index.canonical.has(key(text));
@@ -157,7 +157,7 @@ export function planNeeds(catalog: Catalog, query: string, interpreted?: readonl
     const exact = named(index, clause);
     if (!exact && contextOnly(clause)) return;
     const embedded = clause.match(/(?:@[\w.-]+\/)?[\w.-]+/gi)?.find(id => index.ids.has(key(id)) || isPackageId(id));
-    const subjectText = light.test(clause) ? clause.replace(light, '').trim() : clause;
+    const subjectText = light.test(clause) && !named(index,subject(index,clause)) ? clause.replace(light, '').trim() : clause;
     if (!exact && (!subjectText || filler(subjectText))) return;
     const term = exact ? clause : embedded?.replace(/\.+$/, '') ?? subject(index, subjectText);
     if (seen.has(key(term))) return;
