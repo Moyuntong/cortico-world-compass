@@ -42,7 +42,7 @@ var discoveryRules = [
   ["\u6E38\u620F\u966A\u4F34\u4E0E\u52A9\u624B", /游戏陪伴|游戏助手|游戏陪玩|陪(?:你|我)玩游戏|game assistant/i],
   ["\u8BB0\u5FC6\u7BA1\u7406", /记忆管理|记忆检索|memory_(?:search|save|read)/i],
   ["\u5929\u6C14\u67E5\u8BE2", /天气预报|查询天气|实时天气|weather_(?:forecast|now)/i, /天气|带伞|气温|会下雨|下雨吗|天气预报|\bweather\b/i],
-  ["\u5854\u7F57\u5360\u535C", /塔罗占卜|韦特塔罗|tarot_draw/i, /塔罗|\btarot\b|(?:每日|每天|今天).{0,8}抽.{0,4}(?:一张)?牌/i],
+  ["\u5854\u7F57\u5360\u535C", /塔罗占卜|韦特塔罗|韦特牌|tarot_draw/i, /塔罗|\btarot\b|(?:每日|每天|今天).{0,8}抽.{0,4}(?:一张)?牌/i],
   ["\u6587\u6863\u4E0E\u8868\u683C", /文档处理|办公文档|电子表格|(?:excel|office)_(?:read|write)/i],
   ["\u4E0A\u4E0B\u6587\u7BA1\u7406", /上下文压缩|上下文优化|context_(?:compact|compress)/i],
   ["\u8FD0\u884C\u8BCA\u65AD", /运行诊断|诊断工具|运行状态检查|\bdiagnostic/i],
@@ -186,7 +186,7 @@ var normalized = (s2) => key(s2).replace(/[\s_-]+/gu, " ");
 var atoms = (s2) => key(s2).match(/[\p{Script=Han}]{2,}|[a-z0-9]{2,}/gu) ?? [];
 var segmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter("zh", { granularity: "word" }) : void 0;
 function document2(item) {
-  const names = [item.id, item.name, item.id.split("/").at(-1)].map(normalized);
+  const names = [item.id, item.name, ...item.titles ?? [], item.id.split("/").at(-1)].map(normalized);
   const keywords = item.metadata?.keywords ?? [];
   const metadata = normalized([...item.tags, ...keywords, item.metadata?.author ?? "", ...item.metadata?.maintainers ?? []].join(" "));
   const body = normalized([
@@ -288,9 +288,9 @@ function filler(text) {
 var idPattern = /^(?:@[\w.-]+\/)?(?:cortico|coopani|coopanion|coo)-(?:world|bot|provider|persona)-[\w.-]+$/i;
 var restrictions = [
   { pattern: /(?:只要|只找|只看|仅限|必须是)官方(?:的|扩展|插件)?|(?:不要|不用|排除|不想用|不接受)第三方(?!(?:的)?(?:协议|接口|API))(?:的)?(?:扩展|插件)?/i, label: "\u4EC5\u5B98\u65B9", pass: (p) => p.score.official },
-  { pattern: /(?:不要|不能用|不用|排除|不想用|不接受)(?:走|使用)?(?:非官方(?:协议|接口|API)?|第三方(?:的)?(?:协议|接口|API))/i, label: "\u6392\u9664\u975E\u5B98\u65B9\u534F\u8BAE\u6807\u7B7E", pass: (p) => !p.tags.includes("unofficial-api") },
-  { pattern: /(?:不要|不能用|不用|排除|不想用|不接受)高权限/i, label: "\u6392\u9664\u9AD8\u6743\u9650\u6807\u7B7E", pass: (p) => !p.tags.includes("unsafe") },
-  { pattern: /(?:不要|不用|无需|不想|不需要)(?:配置|提供|填|用)?\s*(?:api\s*key|密钥)/i, label: "\u6392\u9664\u5DF2\u6807\u660E\u9700\u5BC6\u94A5\u7684\u6269\u5C55", pass: (p) => !p.tags.includes("requires-key") && !p.setup.some((row) => /密钥/.test(row.label)) }
+  { pattern: /(?:不要|别推荐|不能用|不用|排除|不想用|不接受)(?:走|使用)?(?:非官方(?:协议|接口|API)?|第三方(?:的)?(?:协议|接口|API))/i, label: "\u6392\u9664\u975E\u5B98\u65B9\u534F\u8BAE\u6807\u7B7E", pass: (p) => !p.tags.includes("unofficial-api") },
+  { pattern: /(?:不要|别推荐|不能用|不用|排除|不想用|不接受)高权限/i, label: "\u6392\u9664\u9AD8\u6743\u9650\u6807\u7B7E", pass: (p) => !p.tags.includes("unsafe") },
+  { pattern: /(?:不要|别推荐|不用|无需|不想|不需要)(?:配置|提供|填|用)?\s*(?:api\s*key|密钥)/i, label: "\u6392\u9664\u5DF2\u6807\u660E\u9700\u5BC6\u94A5\u7684\u6269\u5C55", pass: (p) => !p.tags.includes("requires-key") && !p.setup.some((row) => /密钥/.test(row.label)) }
 ];
 function searchRestrictions(query) {
   return restrictions.filter((rule) => rule.pattern.test(query));
@@ -300,7 +300,7 @@ function wantsLight(query) {
   return light.test(query);
 }
 var leading = /^(?:(?:麻烦|如果|请问|请|可不可以|能不能|有没有|如何|怎么|可以|能否|能|帮忙|帮我|给我|推荐|介绍|查一下|找一下|搜一下|搜索|找|安装|装|一个|一款|一下|想要|想让|想用|想|我有|我希望|我|只想|同时|需要|希望|要|让|大肥鱼?|桌宠|机器人|接入|接到|接上|接通|对接|连接|接|连|绑定|支持|使用|用|在|比较|对比|个|的)|(?:coo|please|i want|to|connect|integrate|with|add)\b)\s*/i;
-var trailing = /\s*(?:都(?:能|可以)?用|也想(?:接入)?|也要|的?(?:插件|扩展|拓展)|登录|登陆|(?:里(?:面)?|上|来)?(?:[和跟与](?:我|大肥鱼?|桌宠|coo))?(?:聊天|(?:收发|发送|发)消息)|上|里|的|吗|吧|呢|一下|的?\s*(?:api\s*key|大?模型))$/i;
+var trailing = /\s*(?:(?:这个|这款|那个)(?:插件|扩展)|都(?:能|可以)?用|也想(?:接入)?|也要|的?(?:插件|扩展|拓展)|登录|登陆|(?:里(?:面)?|上|来)?(?:[和跟与](?:我|大肥鱼?|桌宠|coo))?(?:聊天|(?:收发|发送|发)消息)|上|里|的|吗|吧|呢|一下|的?\s*(?:api\s*key|大?模型))$/i;
 var excluded = /^(?:我)?(?:不要|不用|排除|不想|不需要|不接入|别推荐|不要推荐)\s*(?:接入|连接|用)?\s*/;
 var named = (index, text) => index.titles.has(key(text)) || index.ids.has(key(text)) || isPackageId(text);
 var recognized = (index, text) => named(index, text) || index.identities.has(key(text)) || index.canonical.has(key(text));
@@ -397,7 +397,7 @@ function planNeeds(catalog, query, interpreted) {
     const exact = named(index, clause);
     if (!exact && contextOnly(clause)) return;
     const embedded2 = clause.match(/(?:@[\w.-]+\/)?[\w.-]+/gi)?.find((id) => index.ids.has(key(id)) || isPackageId(id));
-    const subjectText = light.test(clause) ? clause.replace(light, "").trim() : clause;
+    const subjectText = light.test(clause) && !named(index, subject(index, clause)) ? clause.replace(light, "").trim() : clause;
     if (!exact && (!subjectText || filler(subjectText))) return;
     const term = exact ? clause : embedded2?.replace(/\.+$/, "") ?? subject(index, subjectText);
     if (seen.has(key(term))) return;
@@ -544,7 +544,7 @@ function searchCatalogMatches(catalog, query, options) {
     const missing = required.filter((label) => !(qualified && label === access) && !evidence.some((feature) => feature.label === label));
     const domain = domains2.some((label) => label === item.group);
     const score = terms.reduce((sum, term) => {
-      const field2 = names.some((name) => name.includes(term)) ? 5 : metadata.includes(term) ? 3 : body.includes(term) ? 1 : 0;
+      const field2 = names.includes(term) ? 6 : names.some((name) => name.includes(term)) ? 5 : metadata.includes(term) ? 3 : body.includes(term) ? 1 : 0;
       return sum + field2 * (weights.get(term) ?? 0);
     }, 0);
     if (!identity && !evidence.length && !score && !mentionsGame && !modelSearch) return [];
@@ -579,10 +579,39 @@ function queryPlatform(catalog, query) {
   }
   return detectPlatform(q);
 }
+function retrievalSubject(query) {
+  const clauses = query.split(/[，,；;。]+/u).map((x) => x.trim()).filter(Boolean);
+  const positive = clauses.map((clause) => {
+    let text2 = clause;
+    for (const rule of searchRestrictions(clause)) {
+      text2 = text2.replace(rule.pattern, "").trim();
+    }
+    return text2 === clause ? text2 : text2.replace(/(?:并且|也|还|并)?[。？！!?]*$/u, "").trim();
+  }).filter((x) => x && !/^(?:市场里?|市场上)(?:有吗|有没有)[？?]?$/u.test(x));
+  if (positive.length !== 1) return;
+  const text = positive[0];
+  const category = text.match(/^(?:换成|改查|改找|换查|找|帮我找)?(.{2,80}?)类(?:的)?(?:扩展|插件)[呢吗吧？?]*$/u);
+  if (category) return category[1].trim();
+  const stripped = text.replace(/^(?:我想|我需要|想要|想)?(?:在\s*(?:mac(?:os)?|windows|linux|win32)\s*上)?\s*/i, "").replace(/^(?:请)?(?:帮我|给我)?(?:找|推荐|搜)(?:一个|一款|个)?能?/u, "").replace(/的(?:扩展|插件)[吗呢？?]*$/u, "").trim();
+  if (!stripped || /^(?:不|别|排除|无需)/u.test(stripped)) return;
+  if (searchRestrictions(query).length || viewingSite(stripped)) return stripped;
+}
+function viewingSite(subject2) {
+  const site = subject2.match(/^(?:陪看|陪(?:我|你|着)?看)\s*(B\s*站|哔哩哔哩|bilibili|youtube|twitch)(?:的?视频)?[吗呢？?]*$/i)?.[1];
+  if (!site) return;
+  const domain = /^(?:B\s*站|哔哩哔哩|bilibili)$/i.test(site) ? /b\s*站|哔哩哔哩|bilibili/i : new RegExp("\\b" + site + "\\b", "i");
+  return (item) => evidenceFor(item).some((f) => f.label === "\u89C6\u9891\u966A\u770B") && (domain.test(item.name + " " + item.description) || item.tools?.some((t) => domain.test(t.description)));
+}
 function searchCatalogGroups(catalog, query, options, plan = planNeeds(catalog, query)) {
   const light2 = wantsLight(query);
   const rules = searchRestrictions(query);
   const pool = rules.length ? { ...catalog, packages: catalog.packages.filter((item) => rules.every((rule) => rule.pass(item))) } : catalog;
+  const subject2 = retrievalSubject(query);
+  const site = subject2 && viewingSite(subject2);
+  if (site && !plan.needs.some((n) => isPackageId(n.term))) {
+    const hits = searchCatalogMatches(pool, subject2, options).filter((h) => site(h.item) && !retired(h.item));
+    return [{ query, term: subject2, hits }];
+  }
   return plan.needs.map(({ query: clause, term }) => {
     const hits = searchCatalogMatches(pool, term, options);
     const requestedAccess = /接入|连接|对接|接通|connect |integrate /i.test(query);
@@ -631,6 +660,8 @@ function compareCandidates(items, platform) {
   return items.map((item) => byId.get(item.id));
 }
 function checkIdea(catalog, query, platform, limit = Infinity, editedRequirements) {
+  const idea = query.replace(/^扩展指南针[，,:：。！!\s]+/u, "").replace(/[，,。]\s*(?:请|帮我|请帮我)?(?:查查|看看|查一下|搜一下)?(?:市场里?|市场上)?(?:有没有人在做|有人做过吗|有没有类似的(?:扩展|插件)?|有类似的吗|帮我查重|查重)[。？?]*$/u, "").replace(/^(?:我想|我打算|我准备|想)(?:开发|做|写)(?:一个|一款|个)?(?:能|可以)?(.+?)的(?:插件|扩展)[。？?]*$/u, "$1").trim();
+  if (idea) query = idea;
   const needle = normalized(query);
   const overview = !editedRequirements && /^(?:qq(?:\s*群(?:聊)?)?|onebot|napcat)$/i.test(needle);
   const requirements = editedRequirements ? [...editedRequirements] : overview ? [] : requestedEvidence(needle);
@@ -3209,12 +3240,12 @@ var embedded = /* @__PURE__ */ new WeakMap();
 function pictureSrc(ctx2, url) {
   if (ctx2.standalone !== "file") return url;
   const doc = ctx2.root.ownerDocument;
-  let cache2 = embedded.get(doc);
-  if (!cache2) {
-    cache2 = JSON.parse(doc.getElementById("compass-media")?.textContent ?? "{}");
-    embedded.set(doc, cache2);
+  let cache3 = embedded.get(doc);
+  if (!cache3) {
+    cache3 = JSON.parse(doc.getElementById("compass-media")?.textContent ?? "{}");
+    embedded.set(doc, cache3);
   }
-  const src = cache2[url];
+  const src = cache3[url];
   return src && /^data:image\/(?:png|jpeg|webp);base64,/i.test(src) ? src : null;
 }
 function photo(ctx2, url, name, copy2, eager = false) {
@@ -3862,7 +3893,111 @@ function createLibraryUI(ctx2, lang2, onChange) {
   };
 }
 
+// src/compass/names.ts
+function listingTitles(item) {
+  return [...new Set([item.displayName, ...Object.values(item.locales ?? {}).map((x) => x?.displayName)].filter((s2) => typeof s2 === "string" && !!s2.trim() && s2.length <= 160))];
+}
+function buildNames(items) {
+  const aliases = /* @__PURE__ */ new Map();
+  const ids = /* @__PURE__ */ new Map();
+  for (const p of items) {
+    ids.set(key(p.id), p);
+    const slug = p.id.split("/").at(-1).replace(/^(?:cortico|coopani|coopanion|coo)-(?:world|provider|bot|persona)-/i, "");
+    const spellings = [p.id, p.name, ...p.titles ?? []];
+    if (/[-_]|^.{5,}$/.test(slug)) spellings.push(slug);
+    for (const s2 of spellings) {
+      const k = normalized(s2);
+      if (!k) continue;
+      if (!aliases.has(k)) aliases.set(k, /* @__PURE__ */ new Set());
+      aliases.get(k).add(p);
+    }
+  }
+  return { ids, aliases };
+}
+var cache = /* @__PURE__ */ new WeakMap();
+var english = /^[a-z]{3,}(?: [a-z]{3,})+$/;
+function near(a, b) {
+  if (a.length !== b.length || !english.test(b)) return false;
+  let differences = 0;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i] && ++differences > 1) return false;
+  return differences === 1;
+}
+var leading2 = /^(?:(?:请问|请|麻烦|再|你|能不能|能|可以|帮我|给我|我想|想要)\s*){0,6}(?:查找|搜索|找找|查查|搜搜|找|查|搜|有没有|看看)(?:一下|下)?\s*/u;
+var marker = /^(?:(?:我记得|我听说|听朋友说|听说|好像|是|市场里|有|一个|一款|个|款|扩展|插件|名字|名)\s*){0,8}叫\s*/u;
+var ending = /(?:到底)?(?:是哪个(?:扩展|插件)?|是什么(?:扩展|插件)?|在哪(?:里)?(?:找|搜)?|怎么搜|有吗|还在吗|能用吗|可以用吗|怎么样|市场里有吗)(?:呀|啊|呢|吗)?$/u;
+var polite = /^(?:(?:你|能不能|能|可以|请|帮我|给我|麻烦|再|市场里|市场上|市场|现在|还|一下)\s*){0,6}(?:有吗|有没有|找到吗|能用吗|看看|看一下|找找|找一下|查下|查查|查一下|搜搜|搜一下|是哪个|在哪搜|怎么搜|介绍一下)(?:吗|呢|呀|啊|呗)?$/u;
+var stripQuotes = (s2) => s2.trim().replace(/^[「“"《‘'](.+)[」”"》’']$/u, "$1").trim();
+function resolveName(items, q) {
+  let ix = cache.get(items);
+  if (!ix) cache.set(items, ix = buildNames(items));
+  const raw = key(q);
+  const found = (name, set, approximate = false) => ({
+    item: set.size === 1 ? [...set][0] : void 0,
+    approximate,
+    name,
+    explicit: true,
+    ambiguous: set.size > 1,
+    alternatives: !approximate && set.size > 1 ? [...set] : []
+  });
+  const unknown = (name) => ({ item: void 0, approximate: false, name, explicit: true, ambiguous: false, alternatives: [] });
+  function exact(s2) {
+    const id = ix.ids.get(s2);
+    if (id) return found(s2, /* @__PURE__ */ new Set([id]));
+    const set = ix.aliases.get(normalized(s2));
+    if (set) return found(s2, set);
+  }
+  const direct = exact(raw);
+  if (direct) return direct;
+  if (!raw || /^(?:不要|不用|不是|不想|排除|别)/u.test(raw)) return;
+  const plain = raw.replace(/[。！？?!]+$/u, "").trim();
+  const body = plain.replace(leading2, "").replace(/^(?:please\s+)?(?:find|look up|search for)\s+(?:the\s+)?/, "");
+  const marked = marker.test(body);
+  const core = body.replace(marker, "").replace(/^能用(.+?)吗$/u, "$1");
+  const tail = core.replace(ending, "").trim();
+  const explicit = marked || ending.test(core) || /(?:这个|这款|那个)(?:插件|扩展)(?:吗|吧|呀|呗)?$/u.test(core);
+  const possible = /* @__PURE__ */ new Set();
+  for (const value of [plain, core, tail, tail.replace(/[吗吧呀呢呗啊]$/u, "")]) {
+    const short = value.replace(/(?:这个|这款|那个|的)?(?:插件|扩展)(?:吗|吧|呀|呗)?$|\s+(?:extension|plugin)$/u, "").trim();
+    for (const v of [value, short, ...marked ? [short.replace(/的$/u, "")] : []]) {
+      possible.add(stripQuotes(v));
+      possible.add(stripQuotes(v.replace(/^(?:一个|一款|个)\s*/u, "")));
+    }
+  }
+  if (marked) for (const name of [...possible]) possible.add(stripQuotes(name.replace(/^[做作]\s*/u, "")));
+  for (const name of possible) {
+    const hit = exact(name);
+    if (hit) return hit;
+    if (isPackageId(name)) return unknown(name);
+  }
+  const close = /* @__PURE__ */ new Set();
+  for (const name of possible) {
+    const needle = normalized(name);
+    if (!english.test(needle) || needle.length < 9 || /^(?:cortico|coopani|coopanion|coo) (?:world|bot|provider|persona) /.test(needle)) continue;
+    for (const [s2, set] of ix.aliases) if (near(needle, s2)) for (const p of set) close.add(p);
+  }
+  if (close.size) return found(core, close, true);
+  if (explicit && (marked || !/(?:能|可以|支持|用来|帮我|用于|的|同时|以及)/u.test(tail))) return unknown(core);
+}
+function namedQuery(items, q) {
+  if (/[，,。；;]/u.test(q)) {
+    const subject3 = q.replace(/[，,。；;][^，,。；;]+$/u, (chunk) => polite.test(key(chunk.slice(1)).replace(/[。！？?!]+$/u, "")) ? "" : chunk);
+    const full = resolveName(items, subject3);
+    if (full && !full.approximate && (full.item || full.ambiguous)) return { ...full, subject: subject3, prefix: "", constraints: [] };
+  }
+  const parts = q.split(/[，,。；;]+/u).map((s2) => s2.trim()).filter(Boolean);
+  const first = parts.shift();
+  if (!first) return;
+  const platform = /^(?:我用|我在用|系统是|我的是|在)?\s*(?:mac(?:os)?|linux|windows|win32|苹果电脑)(?:上)?$/i;
+  const prefix = platform.test(first) && parts.length ? first : "";
+  const subject2 = prefix ? parts.shift() : first;
+  const constraints = parts.filter((x) => !polite.test(key(x).replace(/[。！？?!]+$/u, "")));
+  if (!constraints.every((x) => platform.test(x) || /^(?:必须|仅限|不要|不允许|只要|只用|只能|支持|不能|不需要|不想|排除|不用|无需|别推荐|好像是|似乎是|应该是|大概是)/u.test(x))) return;
+  const match = resolveName(items, subject2);
+  if (match) return { ...match, subject: subject2, prefix, constraints };
+}
+
 // src/compass/official.ts
+var marketTimeout = (force) => force ? 45e3 : 1e4;
 var MARKET = "https://raw.githubusercontent.com/Pal-AI-Lab/cortico-extensions/main";
 async function readOfficialCatalog(base, signal2, fetcher = fetch, now = /* @__PURE__ */ new Date()) {
   const read = async (file) => {
@@ -3929,6 +4064,7 @@ async function readOfficialCatalog(base, signal2, fetcher = fetch, now = /* @__P
   for (const pkg of result.packages) {
     pkg.score.window = null;
     const listing = catalog.packages[pkg.id];
+    pkg.titles = listingTitles(listing);
     if (listing.deprecated && !pkg.signals.some((s2) => s2.label === "\u5DF2\u5F03\u7528")) {
       pkg.signals.push({ label: "\u5DF2\u5F03\u7528", evidence: String(listing.deprecated), penalty: 0 });
     }
@@ -4586,7 +4722,7 @@ function sharedPurpose(packages) {
 
 // src/web/translate.ts
 var browser = globalThis;
-var cache = /* @__PURE__ */ new Map([
+var cache2 = /* @__PURE__ */ new Map([
   [
     "Cortico World: QQ group and private chats through a OneBot v11 forward WebSocket, with a draft-and-confirm gate on replies",
     "Cortico World\uFF1A\u901A\u8FC7 OneBot v11 \u6B63\u5411 WebSocket \u63A5\u5165 QQ \u7FA4\u804A\u548C\u79C1\u804A\u3002\u56DE\u590D\u5148\u751F\u6210\u8349\u7A3F\uFF0C\u518D\u7ECF\u786E\u8BA4\u53D1\u9001\u3002"
@@ -4636,7 +4772,7 @@ async function getTranslator(language) {
   return translators.get(language);
 }
 function translateToChinese(text, hint) {
-  if (cache.has(text)) return Promise.resolve(cache.get(text));
+  if (cache2.has(text)) return Promise.resolve(cache2.get(text));
   if (!browser.Translator || !/\p{Letter}/u.test(text) || /^[\w./@-]+$/.test(text.trim())) return Promise.resolve(null);
   const key2 = (hint ?? "") + "\n" + text;
   const existing = pending.get(key2);
@@ -4649,7 +4785,7 @@ function translateToChinese(text, hint) {
     const work = queue.then(async () => {
       const translated = await engine.translate(text);
       if (!/\p{Script=Han}/u.test(translated) || translated === text) return null;
-      cache.set(text, translated);
+      cache2.set(text, translated);
       return translated;
     }).catch(() => null);
     queue = work.then(() => void 0);
@@ -4820,7 +4956,7 @@ function openCompareDrawer(ctx2, services, packages, callbacks) {
     tbody.append(tr);
   };
   const zh2 = s2.lang === "zh" || s2.lang === "zh-Hant";
-  const label = (chinese, english) => zh2 ? chinese : english;
+  const label = (chinese, english2) => zh2 ? chinese : english2;
   const purpose = callbacks.mode === "purpose" ? sharedPurpose(packages) : null;
   const qqRows = [
     ["QQ \u7FA4\u804A\u63A5\u5165", "QQ group chat"],
@@ -5507,6 +5643,7 @@ function mountCompass(ctx2) {
   let activeCategory = "all";
   let activeSceneId = "";
   let submittedQuery = "";
+  let nextMissCheck = 0;
   const picks = /* @__PURE__ */ new Map();
   const installed = /* @__PURE__ */ new Map();
   let submittedIdea = "";
@@ -5727,6 +5864,10 @@ function mountCompass(ctx2) {
     }
     syncSearchBarMode();
     renderAll();
+    if (text && ctx2.standalone !== "file" && !refreshing && Date.now() >= nextMissCheck && contentArea.querySelector(".un-cmp-empty")) {
+      nextMissCheck = Date.now() + 6e4;
+      void loadInitial(true);
+    }
   };
   const searchInput = ctx2.ui.input({
     type: "search",
@@ -6579,6 +6720,7 @@ function mountCompass(ctx2) {
   }
   function renderEmptyWithRecovery(message) {
     const box = ctx2.ui.h("div", "un-cmp-empty");
+    if (submittedQuery && !freshIndex) message += isZh ? " \xB7 \u5F53\u524D\u76EE\u5F55\u53EF\u80FD\u5DF2\u8FC7\u671F\uFF0C\u672A\u547D\u4E2D\u4E0D\u4EE3\u8868\u5E02\u573A\u6CA1\u6709\u3002" : " \xB7 This catalog may be outdated. New listings may be missing.";
     box.append(ctx2.ui.placeholder(message));
     const acts = ctx2.ui.h("div", "un-cmp-empty-acts");
     if (compatibleOnly) {
@@ -6936,7 +7078,15 @@ function mountCompass(ctx2) {
         }
         return;
       }
-      const groups = searchCatalogGroups(filteredCatalog, submittedQuery, { platform: selectedPlatform, compatibleOnly: false }, plan);
+      const named2 = namedQuery(catalog.packages, submittedQuery);
+      const targets = named2?.item ? [named2.item] : named2?.alternatives ?? [];
+      const groups = searchCatalogGroups(
+        filteredCatalog,
+        submittedQuery,
+        { platform: selectedPlatform, compatibleOnly: false },
+        targets.length ? { needs: targets.map((p) => ({ query: submittedQuery, term: p.id })), omitted: 0 } : plan
+      );
+      if (named2 && !targets.length) for (const group of groups) group.hits = [];
       const total = new Set(groups.flatMap((group) => group.hits.map((hit) => hit.item.id))).size;
       renderSubBar({
         backLabel: s2.backHome,
@@ -6944,6 +7094,16 @@ function mountCompass(ctx2) {
         title: s2.searchPageTitle(submittedQuery),
         desc: s2.searchPageSub(total)
       });
+      if (named2?.ambiguous && total) contentArea.append(ctx2.ui.h(
+        "p",
+        "un-cmp-muted",
+        isZh ? "\u540D\u79F0\u76F8\u540C\uFF0C\u8BF7\u6838\u5BF9\u5B8C\u6574\u5305\u540D\u3002" : "Multiple listings share this name. Check their package IDs."
+      ));
+      if (named2?.approximate && total) contentArea.append(ctx2.ui.h(
+        "p",
+        "un-cmp-muted",
+        isZh ? "\u8FD1\u4F3C\u540D\u79F0\uFF0C\u8BF7\u6838\u5BF9\u5B8C\u6574\u5305\u540D\u3002" : "Similar name. Check the full package ID."
+      ));
       const grouped = groups.length > 1;
       const tasks = taskGroups(groups);
       if (grouped || tasks.some((g) => g.hits.some((hit) => hit.evidence.length))) {
@@ -7160,7 +7320,7 @@ function mountCompass(ctx2) {
           renderAll();
           return;
         }
-        const latest = await readOfficialCatalog(base, AbortSignal.any([signal2, AbortSignal.timeout(1e4)]));
+        const latest = await readOfficialCatalog(base, AbortSignal.any([signal2, AbortSignal.timeout(marketTimeout(force))]));
         if (signal2.aborted) return;
         adopt(latest);
         freshIndex = true;
